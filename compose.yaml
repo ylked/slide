@@ -1,0 +1,43 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${PORT:-8090}:8090"
+    environment:
+      DATABASE_URL: postgres://slide:${POSTGRES_PASSWORD:?set it in .env}@db:5432/slide?sslmode=disable
+      GOMEMLIMIT: 900MiB
+      PUBLIC_URL:
+      OTD_GTFS_RT_TOKEN:
+      OTD_GTFS_SA_TOKEN:
+      OIDC_ISSUER:
+      OIDC_CLIENT_ID:
+      OIDC_CLIENT_SECRET:
+      SESSION_SECRET:
+      HISTORY_HOURS:
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    shm_size: 256mb
+    environment:
+      POSTGRES_USER: slide
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set it in .env}
+    # wal_level=minimal makes the bulk timetable imports much cheaper.
+    command: >
+      postgres -c shared_buffers=384MB -c effective_cache_size=2GB -c random_page_cost=1.1
+      -c wal_level=minimal -c max_wal_senders=0 -c max_wal_size=2GB
+      -c synchronous_commit=off
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U slide"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  db:
