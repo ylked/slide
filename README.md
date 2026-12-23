@@ -72,3 +72,12 @@ the home screen.
     TEST_DATABASE_URL=postgres://… go test ./...  # also the sign-in flow; use an empty database
 
 Data: [opentransportdata.swiss](https://opentransportdata.swiss)
+
+## License
+
+The code is under the [MIT license](LICENSE). It does not cover material from others, which keeps its own terms:
+
+- `web/logos` and `web/modes`: SBB's logos and pictograms, for Swiss public transport projects only, unmodified and
+  non-commercial ([terms](https://digital.sbb.ch/en/foundation/brand/copyrights)).
+- `linestyles.csv`: line colors from Träwelling's [line-colors](https://github.com/Traewelling/line-colors) and
+  [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
