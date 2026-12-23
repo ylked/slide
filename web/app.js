@@ -403,16 +403,24 @@ const follow = {
     const li = el('li', 'card fav follow');
     if (d) {
       const row = departureRow(d, d.est - now() < 5400 && !f.ended ? 'live' : 'clock', f.name);
+      // Half a minute of doubt, as predictions are not exact to the second.
+      const riding = !f.ended && d.est < now() - 30 && d.status !== 'canceled' && d.status !== 'skipped';
+      if (riding) {
+        row.querySelector('.vehicle')?.remove(); // it tells how far the vehicle is from this stop
+        row.querySelector('.big').replaceWith(d.delay == null ? el('span', 'big clock', clock(d.est)) : el('span', 'big gone', t('left')));
+      }
       row.querySelector('.to').insertBefore(el('span', 'fav-line', f.name), row.querySelector('.sub'));
       if (f.ended) row.classList.add('past');
       li.append(row);
     } else li.append(el('div', 'fav-name', badge(f.line, f.mode, null), el('span', 'to', el('span', 'dest', f.to), el('span', 'fav-line', f.name))), el('p', 'hint', t('notRunning')));
-    if (d && f.arrive && !f.ended) {
+    if (d && f.arrive && !f.ended && d.status !== 'canceled' && d.status !== 'skipped') {
       const m = late(f.arrive.est - f.arrive.sched);
       const part = Math.min(1, Math.max(0, (now() - d.est) / Math.max(1, f.arrive.est - d.est)));
       const bar = el('span', 'progress', el('i'));
       bar.firstChild.style.width = Math.round(part * 100) + '%';
-      li.append(el('p', 'arrive', el('span', '', t('arrival', { s: f.arrive.name })), el('strong', m > 0 ? 'bad' : '', clock(f.arrive.est))), bar);
+      const left = Math.max(0, Math.ceil((f.arrive.est - now()) / 60));
+      const when = clock(f.arrive.est) + (d.est < now() - 30 ? ` · ${left} ${t('min')}` : '');
+      li.append(el('p', 'arrive', el('span', '', t('arrival', { s: f.arrive.name })), el('strong', m > 0 ? 'bad' : '', when)), bar);
     }
     const names = dayNames();
     const days = names.filter((_, i) => f.weekdays & (1 << i));

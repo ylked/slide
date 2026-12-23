@@ -314,3 +314,5 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 .day-chip[aria-pressed=true] { background: light-dark(#2f45d8, #4a5cf0); color: #fff; }
 #sheet .field select { max-width: 62%; min-width: 0; text-overflow: ellipsis; }
 #sheet .hint { padding: .1rem 0 .8rem; }
+.big.gone { font-size: 1.05rem; color: var(--quiet); }
+.arrive strong { white-space: nowrap; }
