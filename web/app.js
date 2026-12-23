@@ -447,16 +447,16 @@ const follow = {
   others(li, f, riding) {
     if (f.ended || (riding && f.next.est < now() - 900)) return;
     const make = (o, key) => {
-      if (!o || o.est <= now()) return null;
+      if (!o || (key === 'after' && o.est <= now())) return null;
       const m = late(o.delay);
-      const b = el('button', key, el('span', 'way', t(key)), badge(o.line, o.mode, o.look), el('strong', m > 0 ? 'bad' : '', clock(o.est)), el('span', 'quiet', t('arrives', { t: clock(o.arrive) })));
+      const b = el('button', key, el('span', 'way', t(key) + (o.est <= now() ? ` · ${t('hasLeft')}` : '')), badge(o.line, o.mode, o.look), el('strong', m > 0 ? 'bad' : '', clock(o.est)), el('span', 'quiet', t('arrives', { t: clock(o.arrive) })));
       Object.assign(b.dataset, { switch: f.id, trip: o.trip, stop: o.stop });
       b.disabled = this.switching;
       return b;
     };
     const before = make(f.before, 'sooner'), after = make(f.after, 'after');
     if (!before && !after) return;
-    if (riding) li.append(el('p', 'missed', t('missed')));
+    if (riding && after) li.append(el('p', 'missed', t('missed')));
     li.append(el('div', 'others', before, after));
   },
   async switchTo({ switch: id, trip: to, stop }) {

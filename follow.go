@@ -46,6 +46,7 @@ type followState struct {
 	Canceled bool     `json:"canceled,omitempty"`
 	Alighted bool     `json:"alighted,omitempty"`
 	Alerts   []string `json:"alerts,omitempty"`
+	From     []string `json:"from,omitempty"` // runs switched away from, to find the way back
 }
 
 // followed is a run resolved in the timetable, with its current predictions.
@@ -582,7 +583,7 @@ func goesTo(f *Feed, stops []StopTime, from int32, station int32) int {
 }
 
 // options finds the runs just before and just after the followed one that have not
-// left yet and go to the same place, or are of the same line if no place was chosen.
+// left yet, or were switched away from, and go to the same place, or are of the same line if no place was chosen.
 func (a *App) options(ctx context.Context, f *Feed, t *followTrip, v *followed, now int64) (before, after *option, err error) {
 	station, ok := f.stationByID[t.Station]
 	if !ok {
@@ -644,13 +645,14 @@ func (a *App) options(ctx context.Context, f *Feed, t *followTrip, v *followed, 
 		var earlier, later []*Departure
 		for i := range all {
 			d := &all[i]
-			if d.Est <= now || d.Est > from+h || d.key == v.key || d.Status == "canceled" || d.Status == "skipped" || (dest >= 0 && d.Status != "added" && !routes[d.route]) ||
+			left := d.Est <= now
+			if (left && !slices.Contains(t.State.From, d.Trip)) || d.Est > from+h || d.key == v.key || d.Status == "canceled" || d.Status == "skipped" || (dest >= 0 && d.Status != "added" && !routes[d.route]) ||
 				(d.Sched == v.sched && d.Line == t.Line && d.To == t.Head) { // listed twice in the timetable
 				continue
 			}
 			if order(d.Est, d.Sched, d.Trip) < here {
 				earlier = append(earlier, d)
-			} else {
+			} else if !left {
 				later = append(later, d)
 			}
 		}
@@ -662,6 +664,9 @@ func (a *App) options(ctx context.Context, f *Feed, t *followTrip, v *followed, 
 		for i := 0; i < len(earlier) && before == nil; i++ {
 			if before, err = check(earlier[i]); err != nil {
 				return nil, nil, err
+			}
+			if before != nil && before.Arrive <= now {
+				before = nil // that ride is over
 			}
 		}
 		for i := 0; i < len(later) && after == nil; i++ {
@@ -686,6 +691,7 @@ func (a *App) switchFollow(w http.ResponseWriter, r *http.Request, f *Feed) {
 	}
 	err := json.NewDecoder(r.Body).Decode(&in)
 	from, e2 := parseTripRef(in.From)
+	in.From = tripRef(from)
 	k, e3 := parseTripRef(in.Trip)
 	if errors.Join(err, e2, e3) != nil {
 		writeError(w, 400, "bad request")
@@ -727,6 +733,10 @@ func (a *App) switchFollow(w http.ResponseWriter, r *http.Request, f *Feed) {
 	evaluate(t, v, time.Now().Unix())
 	for _, x := range a.alerts.matchTrip(k) {
 		t.State.Alerts = append(t.State.Alerts, x.ID)
+	}
+	t.State.From = append(slices.DeleteFunc(old.State.From, func(x string) bool { return x == in.From }), in.From)
+	if n := len(t.State.From); n > 20 {
+		t.State.From = t.State.From[n-20:]
 	}
 	state, _ := json.Marshal(t.State)
 	err = pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
