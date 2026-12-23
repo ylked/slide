@@ -65,7 +65,8 @@ const icon = path => {
   x.innerHTML = path;
   return x;
 };
-const WAVES = '<path d="M5 19a2 2 0 1 0 0-.01M5 11a8 8 0 0 1 8 8M5 4a15 15 0 0 1 15 15"/>';
+// Dot and arcs share the centre 5,19, with equal gaps at the stroke width of 3.4 used for it.
+const WAVES = '<circle cx="5" cy="19" r="3.1" fill="currentColor" stroke="none"/><path d="M5 11a8 8 0 0 1 8 8M5 4.5A14.5 14.5 0 0 1 19.5 19"/>';
 
 /** The line as it appears on signs: official logo, or number in the line's colour. */
 const badge = (line, mode, look) => {
