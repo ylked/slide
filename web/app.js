@@ -959,14 +959,13 @@ function show(back) {
   current = { name, hash: location.hash };
   views[name].enter(id && decodeURIComponent(id), new URLSearchParams(query));
   scrollTo(0, back ? scrolls.get(location.hash) ?? 0 : 0);
-  if (name === 'search' && !back) $('q').focus();
+  if (name === 'search' && !back) $('q').focus({ preventScroll: true });
   scrolled();
 }
 
 /** The page title moves into the top bar once it scrolls away. */
 function scrolled() {
   if (!current) return;
-  $(current.name).classList.toggle('stuck', scrollY > 2);
   $(current.name).classList.toggle('scrolled', scrollY > 70);
 }
 addEventListener('scroll', scrolled, { passive: true });

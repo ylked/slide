@@ -41,25 +41,20 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .view > main { max-width: 42rem; margin: auto; padding: 0 var(--side) calc(7.4rem + var(--dock-gap)); }
 #station > main { padding-bottom: calc(10.4rem + var(--dock-gap)); }
 .sky {
-  position: absolute; inset: 0 0 auto; height: calc(24rem + var(--safe-top)); z-index: -1;
+  position: absolute; inset: 0 0 auto; height: calc(24.6rem + var(--safe-top)); z-index: -1;
   background: radial-gradient(90% 60% at 85% 62%, color-mix(in srgb, var(--sky3) 75%, transparent), transparent), linear-gradient(var(--sky1), var(--sky2) 55%, var(--sky3));
   mask: linear-gradient(#000 62%, transparent);
 }
 #trip .sky { background: radial-gradient(90% 70% at 90% 60%, color-mix(in srgb, var(--tint, var(--sky2)) 58%, #10121f), transparent), linear-gradient(color-mix(in srgb, var(--tint, var(--sky1)) 30%, #0b0d1c), color-mix(in srgb, var(--tint, var(--sky2)) 48%, #10121f)); }
 
 .top { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: .6rem; padding: calc(.5rem + var(--safe-top)) var(--side) .5rem; color: #fff; }
-/* iOS blurs a little more than the status bar in installed apps, so stay clear of it */
-@media (display-mode: standalone) { .top { padding-top: calc(1rem + var(--safe-top)); } }
-.top { --bar: var(--sky1); }
-.top::before { content: ""; position: absolute; inset: 0 0 -.9rem; z-index: -1; pointer-events: none; opacity: 0; background: linear-gradient(var(--bar) calc(100% - .9rem), transparent); }
+/* iOS 26 tints the status bar with the background color of a sticky bar at the top, or else with that of the
+   page, which is light. So the bar itself must always be opaque: no pseudo-element, opacity or blur. */
+.top { --bar: var(--sky1); background-color: var(--bar); }
 #trip .top { --bar: color-mix(in srgb, var(--tint, var(--sky1)) 30%, #0b0d1c); }
-.stuck .top::before, #search .top::before { opacity: 1; }
-/* Scroll events can be late or missing, and this must never leave text under the status bar */
-@supports (animation-timeline: scroll()) {
-  .top::before { animation: bar linear both; animation-timeline: scroll(root); animation-range: 0 3px; }
-  #search .top::before { animation: none; }
-}
-@keyframes bar { from { opacity: 0; } to { opacity: 1; } }
+.top::after { content: ""; position: absolute; inset: 100% 0 auto; height: .9rem; pointer-events: none; background: linear-gradient(var(--bar), transparent); }
+/* Its haze reaches about 20px below the status bar in installed apps, so stay clear of it */
+@media (display-mode: standalone) { .top { padding-top: calc(1.6rem + var(--safe-top)); } }
 .mini { flex: 1; min-width: 0; font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; translate: 0 .5rem; transition: opacity .25s, translate .25s; }
 .scrolled .mini { opacity: 1; translate: 0; }
 /* The app name gives way to the page title once that has scrolled away */
@@ -200,9 +195,11 @@ li:first-child > .dep:first-child .big svg, .times3 a:first-child .big svg { ani
 #ticks .midnight { font-weight: 800; color: var(--ink); }
 
 .over { color: #fff; }
+#search > main { padding-top: 1rem; }
 #results-title { font-size: 1rem; padding: .8rem .2rem .5rem; }
 #search-form { flex: 1; }
 #q { width: 100%; height: 2.9rem; border: 0; border-radius: 1.5rem; padding: 0 1.1rem; font-size: 1.0625rem; background: #fff; color: #10121f; appearance: none; color-scheme: light; }
+#q:focus-visible { outline: 3px solid #93a1ff; outline-offset: 0; }
 #q::placeholder { color: #585d75; }
 .primary { display: block; width: 100%; background: light-dark(#2f45d8, #4a5cf0); color: #fff; font-weight: 700; text-align: center; border-radius: 2rem; padding: .95rem 1.4rem; transition: scale .25s var(--spring); }
 .empty { background: var(--card); border-radius: 1.4rem; padding: 1.4rem; display: grid; gap: 1.1rem; font-size: 1.05rem; box-shadow: 0 10px 30px -12px #0a0f3026; }
