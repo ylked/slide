@@ -1,5 +1,9 @@
 const texts = {
   en: {
+    whyLocation: 'See the stops around you, with their lines and distance.', display: 'Display', byTime: 'By time', byLine: 'By line',
+    recent: 'Recent stops', results: 'Stops', min: 'min', walk: '{n} min walk', atStop: 'At {s}', away1: '1 stop away', awayN: '{n} stops away',
+    waiting: 'Not started yet, leaves from {s}', here: 'Arriving', towards: 'Next stop: {s}', arrived: 'Trip finished', then: 'then',
+    colours: 'Line colors:', late: '{n} min late', early: '{n} min early',
     tagline: 'Next departures, with the delays that matter.', signIn: 'Sign in',
     favorites: 'Favorites', nearby: 'Nearby', edit: 'Edit', done: 'Done', refresh: 'Refresh',
     noFavorites: 'Open a stop and tap the star to keep it here.',
@@ -25,6 +29,10 @@ const texts = {
     m_train: 'Train', m_metro: 'Metro', m_tram: 'Tram', m_bus: 'Bus', m_boat: 'Boat', m_cable: 'Cable car',
   },
   fr: {
+    whyLocation: 'Voyez les arrêts autour de vous, avec leurs lignes et la distance.', display: 'Affichage', byTime: 'Par heure', byLine: 'Par ligne',
+    recent: 'Arrêts récents', results: 'Arrêts', min: 'min', walk: '{n} min à pied', atStop: 'À {s}', away1: 'à 1 arrêt', awayN: 'à {n} arrêts',
+    waiting: 'Pas encore parti, départ de {s}', here: 'À l’approche', towards: 'Prochain arrêt : {s}', arrived: 'Course terminée', then: 'puis',
+    colours: 'Couleurs des lignes :', late: '{n} min de retard', early: '{n} min d’avance',
     tagline: 'Les prochains départs, avec les vrais retards.', signIn: 'Se connecter',
     favorites: 'Favoris', nearby: 'À proximité', edit: 'Modifier', done: 'Terminé', refresh: 'Actualiser',
     noFavorites: 'Ouvrez un arrêt et touchez l’étoile pour le retrouver ici.',
@@ -65,6 +73,7 @@ const fmt = o => {
   return s => (cache[lang] ??= new Intl.DateTimeFormat(lang === 'fr' ? 'fr-CH' : 'en-GB', { timeZone: 'Europe/Zurich', ...o })).format(s * 1000);
 };
 export const clock = fmt({ hour: '2-digit', minute: '2-digit' });
+export const longDay = fmt({ weekday: 'long', day: 'numeric', month: 'long' });
 export const weekday = fmt({ weekday: 'short', day: 'numeric', month: 'short' });
 const iso = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
 /** Swiss wall-clock time as "YYYY-MM-DDTHH:MM", whatever the phone's time zone. */

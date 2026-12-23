@@ -47,6 +47,7 @@ type Station struct {
 	Modes    []string
 	norm     string
 	stops    []int32
+	lines    []int32 // the busiest lines, as routes
 }
 
 type Stop struct {
@@ -56,6 +57,7 @@ type Stop struct {
 
 type Route struct {
 	ID, Line, Desc, AgencyID, Agency, Mode string
+	Look                                   *Look
 }
 
 // FreqDep is a headway-based departure ("every 5 minutes").
@@ -206,6 +208,7 @@ func loadFeed(ctx context.Context, db *pgxpool.Pool, key string) (*Feed, error) 
 	each(`SELECT route_id, line, descr, agency_id, agency, mode FROM `+f.Schema+`.routes ORDER BY idx`, func(r pgx.Rows) error {
 		var x Route
 		e := r.Scan(&x.ID, &x.Line, &x.Desc, &x.AgencyID, &x.Agency, &x.Mode)
+		x.Look = lookOf(&x)
 		f.routeByID[x.ID] = int32(len(f.Routes))
 		f.Routes = append(f.Routes, x)
 		return e
@@ -229,6 +232,22 @@ func loadFeed(ctx context.Context, db *pgxpool.Pool, key string) (*Feed, error) 
 			f.freqs[s] = append(f.freqs[s], d)
 		}
 		return e
+	})
+	each(`SELECT station, route FROM `+f.Schema+`.lines GROUP BY 1, 2 ORDER BY station, sum(n) DESC`, func(r pgx.Rows) error {
+		var s, route int32
+		if e := r.Scan(&s, &route); e != nil {
+			return e
+		}
+		st, x := &f.Stations[s], &f.Routes[route]
+		for _, o := range st.lines {
+			if f.Routes[o].Line == x.Line && f.Routes[o].Mode == x.Mode {
+				return nil
+			}
+		}
+		if len(st.lines) < 8 {
+			st.lines = append(st.lines, route)
+		}
+		return nil
 	})
 	return f, err
 }

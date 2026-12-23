@@ -225,3 +225,23 @@ func TestLogin(t *testing.T) {
 	want("logout", code("POST", "/auth/logout", srv.URL), 204)
 	want("after logout", code("GET", "/api/me", ""), 401)
 }
+
+func TestLooks(t *testing.T) {
+	for _, c := range []struct {
+		r    Route
+		want Look
+	}{
+		{Route{ID: "91-1-X-j27-1", Line: "IC1", Mode: "train", AgencyID: "11"}, Look{Logo: "ic-1"}},
+		{Route{ID: "x", Line: "RE33", Mode: "train", AgencyID: "11"}, Look{Logo: "re-33"}},
+		{Route{ID: "x", Line: "S99", Mode: "train", AgencyID: "none"}, Look{Logo: "s-99"}},
+		{Route{ID: "x", Line: "999", Mode: "bus", AgencyID: "801"}, Look{Bg: "#ffcc00", Fg: "#000000"}},
+		{Route{ID: "x", Line: "nothing", Mode: "bus"}, Look{}},
+	} {
+		if got := *lookOf(&c.r); got != c.want {
+			t.Errorf("%s: %+v", c.r.Line, got)
+		}
+	}
+	if l := lookOf(&Route{ID: "none", Line: "21", Mode: "bus", AgencyID: "151"}); l.Bg == "" {
+		t.Error("Lausanne line 21 has lost its colour")
+	}
+}

@@ -35,8 +35,63 @@ type Departure struct {
 	Headway  int32  `json:"headway,omitempty"`
 	Alert    bool   `json:"alert,omitempty"` // this very run has a message
 
-	route int32
-	key   tripKey
+	Look    *Look    `json:"look"`
+	Vehicle *Vehicle `json:"vehicle,omitempty"`
+
+	route, trip int32
+	key         tripKey
+	live        *Live
+}
+
+// Vehicle is where a run is thought to be, derived from its predicted times.
+type Vehicle struct {
+	At      string `json:"at"`      // the last stop it left, or its first stop
+	Away    int32  `json:"away"`    // stops until it gets here
+	Waiting bool   `json:"waiting"` // it has not started yet
+}
+
+// locate adds the position of the vehicles arriving soon.
+func (a *App) locate(ctx context.Context, f *Feed, deps []*Departure) error {
+	now := time.Now().Unix()
+	var ids []int32
+	var soon []*Departure
+	for _, d := range deps {
+		if d.live != nil && d.Status == "live" && d.Stop > 0 && d.trip >= 0 && d.Est >= now-grace && d.Est < now+45*60 {
+			ids, soon = append(ids, d.trip), append(soon, d)
+		}
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := a.db.Query(ctx, `SELECT idx, st FROM `+f.Schema+`.trips WHERE idx = ANY($1)`, ids)
+	if err != nil {
+		return err
+	}
+	stops := map[int32][]StopTime{}
+	var idx int32
+	var st []byte
+	if _, err = pgx.ForEachRow(rows, []any{&idx, &st}, func() error {
+		stops[idx] = unpackStops(st)
+		return nil
+	}); err != nil {
+		return err
+	}
+	for _, d := range soon {
+		ts := stops[d.trip]
+		if int(d.Stop) >= len(ts) {
+			continue
+		}
+		base := dayBase(d.key.Day)
+		name := func(i int32) string { return f.Stations[f.Stops[ts[i].Stop].Station].Name }
+		d.Vehicle = &Vehicle{At: name(0), Away: d.Stop, Waiting: true}
+		for i := d.Stop - 1; i >= 0; i-- {
+			if x := d.live.depDelay(i); x != noDelay && base+int64(ts[i].Dep)+int64(x) <= now {
+				d.Vehicle = &Vehicle{At: name(i), Away: d.Stop - i}
+				break
+			}
+		}
+	}
+	return nil
 }
 
 type filter struct{ Line, Head, Mode string }
@@ -58,6 +113,7 @@ func parseTripRef(s string) (k tripKey, err error) {
 }
 
 func (a *App) fillLive(d *Departure, l *Live, i int32) {
+	d.live = l
 	d.Est = d.Sched
 	d.Status = "scheduled"
 	if l == nil {
@@ -156,7 +212,7 @@ func (a *App) between(ctx context.Context, f *Feed, station int32, lo, hi int64,
 		k := tripKey{day, t.JKey}
 		ref := tripRef(k)
 		return Departure{ID: fmt.Sprintf("%s-%d", ref, idx), Trip: ref, Stop: idx, Line: r.Line, Mode: r.Mode, Number: t.Number,
-			To: t.Head, Platform: platform, Sched: sched, route: t.Route, key: k}
+			To: t.Head, Platform: platform, Sched: sched, Look: r.Look, route: t.Route, trip: t.Idx, key: k}
 	}
 	out := make([]Departure, 0, len(cands))
 	for _, c := range cands {
@@ -320,6 +376,7 @@ type TripStop struct {
 type TripView struct {
 	Line     string     `json:"line"`
 	Mode     string     `json:"mode"`
+	Look     *Look      `json:"look"`
 	Number   string     `json:"number,omitempty"`
 	To       string     `json:"to"`
 	Operator string     `json:"operator"`
@@ -368,6 +425,7 @@ func (a *App) trip(ctx context.Context, f *Feed, k tripKey) (*TripView, error) {
 	}
 	r := &f.Routes[t.Route]
 	v.Line, v.Mode, v.Number, v.To, v.Operator = r.Line, r.Mode, t.Number, t.Head, r.Agency
+	v.Look = r.Look
 	v.Canceled = l != nil && l.Canceled
 	base := dayBase(k.Day)
 	ptr := func(d int16) *int64 {

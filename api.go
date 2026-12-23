@@ -48,17 +48,22 @@ func serverError(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 type stationJSON struct {
-	ID    string   `json:"id"`
-	Name  string   `json:"name"`
-	Modes []string `json:"modes"`
-	Dist  *int     `json:"dist,omitempty"`
+	ID    string     `json:"id"`
+	Name  string     `json:"name"`
+	Modes []string   `json:"modes"`
+	Dist  *int       `json:"dist,omitempty"`
+	Lines []lineJSON `json:"lines"`
 }
 
 func hitsJSON(f *Feed, hits []stationHit) []stationJSON {
 	out := make([]stationJSON, 0, len(hits))
 	for _, h := range hits {
 		s := &f.Stations[h.idx]
-		j := stationJSON{ID: s.ID, Name: s.Name, Modes: s.Modes}
+		j := stationJSON{ID: s.ID, Name: s.Name, Modes: s.Modes, Lines: []lineJSON{}}
+		for _, i := range s.lines {
+			r := &f.Routes[i]
+			j.Lines = append(j.Lines, lineJSON{Line: r.Line, Mode: r.Mode, Look: r.Look})
+		}
 		if h.dist >= 0 {
 			d := int(h.dist)
 			j.Dist = &d
@@ -185,7 +190,8 @@ func (a *App) station(w http.ResponseWriter, r *http.Request, f *Feed) (int32, b
 type lineJSON struct {
 	Line  string   `json:"line"`
 	Mode  string   `json:"mode"`
-	Heads []string `json:"heads"`
+	Look  *Look    `json:"look"`
+	Heads []string `json:"heads,omitempty"`
 	n     int64
 }
 
@@ -208,7 +214,7 @@ func (a *App) getStation(w http.ResponseWriter, r *http.Request, f *Feed) {
 		k := [2]string{x.Line, x.Mode}
 		l := by[k]
 		if l == nil {
-			l = &lineJSON{Line: x.Line, Mode: x.Mode}
+			l = &lineJSON{Line: x.Line, Mode: x.Mode, Look: x.Look}
 			by[k] = l
 		}
 		l.n += n
@@ -268,6 +274,16 @@ func (a *App) getDepartures(w http.ResponseWriter, r *http.Request, f *Feed) {
 	if deps == nil {
 		deps = []Departure{}
 	}
+	if q.Get("dir") != "earlier" {
+		ptrs := make([]*Departure, len(deps))
+		for i := range deps {
+			ptrs[i] = &deps[i]
+		}
+		if err = a.locate(r.Context(), f, ptrs); err != nil {
+			serverError(w, r, err)
+			return
+		}
+	}
 	routes := map[string]bool{}
 	noted := a.alerts.tripSet()
 	for i := range deps {
@@ -286,6 +302,8 @@ type favorite struct {
 	Line       string      `json:"line"`
 	Head       string      `json:"to"`
 	Mode       string      `json:"mode,omitempty"`
+	Look       *Look       `json:"look,omitempty"`
+	Modes      []string    `json:"modes"`
 	Departures []Departure `json:"departures"`
 }
 
@@ -319,6 +337,13 @@ func (a *App) getFavorites(w http.ResponseWriter, r *http.Request) {
 					errs <- nil
 					return
 				}
+				v.Modes = f.Stations[s].Modes
+				for _, i := range f.Stations[s].lines {
+					if r := &f.Routes[i]; v.Line == r.Line {
+						v.Mode, v.Look = r.Mode, r.Look
+						break
+					}
+				}
 				d, err := a.later(ctx, f, s, now-grace, filter{v.Line, v.Head, ""}, 6)
 				// A bus calling at two platforms of the stop only needs one row here.
 				seen := map[string]bool{}
@@ -327,6 +352,9 @@ func (a *App) getFavorites(w http.ResponseWriter, r *http.Request) {
 						seen[x.Trip] = true
 						v.Departures = append(v.Departures, x)
 					}
+				}
+				if err == nil && len(v.Departures) > 0 {
+					err = a.locate(ctx, f, []*Departure{&v.Departures[0]})
 				}
 				errs <- err
 			}(&favs[i])
@@ -342,6 +370,9 @@ func (a *App) getFavorites(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for i := range favs {
+		if favs[i].Modes == nil {
+			favs[i].Modes = []string{}
+		}
 		if favs[i].Departures == nil {
 			favs[i].Departures = []Departure{}
 		}
@@ -436,6 +467,9 @@ func static() http.Handler {
 		h := w.Header()
 		h.Set("Content-Type", mime.TypeByExtension(path.Ext(name)))
 		h.Set("Cache-Control", "no-cache")
+		if strings.HasPrefix(name, "/logos/") || strings.HasPrefix(name, "/modes/") {
+			h.Set("Cache-Control", "public, max-age=2592000")
+		}
 		h.Set("ETag", f.etag)
 		h.Set("Vary", "Accept-Encoding")
 		if r.Header.Get("If-None-Match") == f.etag {

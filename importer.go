@@ -163,7 +163,7 @@ func importFeed(ctx context.Context, db *pgxpool.Pool, path, key string) (err er
 		t, e := strconv.Atoi(v[4])
 		id := strings.Clone(v[0])
 		routeIdx[id] = int32(len(routes))
-		routes = append(routes, Route{id, strings.Clone(v[1]), strings.Clone(v[2]), strings.Clone(v[3]), agencies[v[3]], modeOf(t)})
+		routes = append(routes, Route{ID: id, Line: strings.Clone(v[1]), Desc: strings.Clone(v[2]), AgencyID: strings.Clone(v[3]), Agency: agencies[v[3]], Mode: modeOf(t)})
 		return e
 	}); err != nil {
 		return err

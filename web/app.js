@@ -1,4 +1,4 @@
-import { t, setLang, lang, clock, weekday, dayName, toLocal, fromLocal } from './i18n.js';
+import { t, setLang, lang, clock, weekday, longDay, dayName, toLocal, fromLocal } from './i18n.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, ...kids) => {
@@ -58,11 +58,42 @@ function banner() {
 
 // --- shared pieces ----------------------------------------------------------
 
-const badge = (line, mode) => {
-  const b = el('span', 'badge ' + mode, line || t('m_' + mode));
-  if (line.length > 4) b.classList.add('long');
+const icon = path => {
+  const x = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  x.setAttribute('viewBox', '0 0 24 24');
+  x.setAttribute('aria-hidden', 'true');
+  x.innerHTML = path;
+  return x;
+};
+const WAVES = '<path d="M5 19a2 2 0 1 0 0-.01M5 11a8 8 0 0 1 8 8M5 4a15 15 0 0 1 15 15"/>';
+
+/** The line as it appears on signs: official logo, or number in the line's colour. */
+const badge = (line, mode, look) => {
+  if (look?.logo) {
+    const img = el('img', 'logo');
+    img.src = `/logos/${look.logo}.svg`;
+    img.alt = line;
+    img.width = 59; img.height = 20;
+    return img;
+  }
+  const b = el('span', `badge ${mode}${look?.shape ? ' is-' + look.shape : ''}`, line || t('m_' + mode));
+  if (look?.bg) { b.style.setProperty('--c', look.bg); b.style.setProperty('--on', look.fg); }
+  if (line.length > 3) b.classList.add('long');
   return b;
 };
+const picto = m => {
+  const img = el('img', 'picto');
+  img.src = `/modes/${m}.svg`;
+  img.alt = t('m_' + m);
+  img.width = img.height = 24;
+  return img;
+};
+/** Drops the town when both stops are in the same one: "Bel-Air", not "Lausanne, Bel-Air". */
+const nearName = (name, here = '') => {
+  const town = here.split(', ')[0];
+  return here.includes(', ') && name.startsWith(town + ', ') ? name.slice(town.length + 2) : name;
+};
+const vehicleText = (v, here) => !v ? '' : v.waiting ? t('waiting', { s: nearName(v.at, here) }) : `${t('atStop', { s: nearName(v.at, here) })}, ${v.away === 1 ? t('away1') : t('awayN', { n: v.away })}`;
 const minutes = s => (s >= 0 ? '+' : '−') + Math.abs(s);
 /** Delay in whole minutes, or null without live data. */
 const late = d => d == null ? null : Math.trunc(d / 60);
@@ -77,7 +108,7 @@ function delayTag(d) {
 }
 
 /** mode: "live" counts down, "clock" shows times, "past" shows when it left */
-function departureRow(d, mode) {
+function departureRow(d, mode, here) {
   const off = d.status === 'canceled' || d.status === 'skipped';
   const a = el('a', 'dep' + (off ? ' off' : '') + (mode === 'past' ? ' past' : ''));
   a.href = `#/t/${d.trip}?s=${d.stop}`;
@@ -88,39 +119,67 @@ function departureRow(d, mode) {
   if (d.status === 'added') sub.append(el('span', 'plat', t('added')));
   if (d.alert) sub.append(el('strong', 'note', t('message')));
 
-  const wait = Math.floor((d.est - now()) / 60);
-  let big;
-  if (off) big = el('span', 'big struck', clock(d.sched));
-  else if (mode === 'live' && wait < 1) big = el('span', 'big soon', t('now'));
-  else if (mode === 'live' && wait < 60) big = el('span', 'big', String(wait), el('small', '', '′'));
-  else big = el('span', 'big clock', clock(d.est));
-  if (d.delay != null && !off) big.classList.add('live');
-  a.append(badge(d.line, d.mode), el('span', 'to', el('span', 'dest', d.to), sub), big);
+  a.append(badge(d.line, d.mode, d.look), el('span', 'to', el('span', 'dest', d.to), sub), countdown(d, mode));
+  if (mode === 'live' && d.vehicle) a.append(el('span', 'vehicle', vehicleText(d.vehicle, here)));
   return a;
 }
 
-/** Redraws a list but keeps unchanged nodes, so a tap is never lost to a refresh. */
+function countdown(d, mode) {
+  const off = d.status === 'canceled' || d.status === 'skipped';
+  const wait = Math.floor((d.est - now()) / 60);
+  let big;
+  if (off) big = el('span', 'big struck', clock(d.sched));
+  else if (mode === 'live' && wait < 1) big = el('span', 'big soon', '<1', el('small', '', t('min')));
+  else if (mode === 'live' && wait < 60) big = el('span', 'big', String(wait), el('small', '', t('min')));
+  else big = el('span', 'big clock', clock(d.est));
+  if (d.delay != null && !off) {
+    big.classList.add('live');
+    if (mode === 'live') big.append(icon(WAVES));
+  }
+  return big;
+}
+
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+
+/** Redraws a list but keeps unchanged nodes, so a tap is never lost to a refresh.
+ *  Rows glide to their new place and changed countdowns roll over. */
 function patch(list, items) {
   const old = list._nodes ?? new Map();
+  const animate = old.size > 0 && !calm.matches && !document.hidden;
+  const tops = new Map();
+  if (animate) for (const [k, n] of old) tops.set(k, n.offsetTop);
   const nodes = new Map();
   const wanted = items.map(([key, make]) => {
     const fresh = make();
     const prev = old.get(key);
-    const node = prev && prev.outerHTML === fresh.outerHTML ? prev : fresh;
+    const node = prev && prev._html === fresh.outerHTML ? prev : fresh;
+    node._html ??= fresh.outerHTML;
+    if (animate && prev && node === fresh) {
+      const a = prev.querySelector('.big'), b = fresh.querySelector('.big');
+      if (a && b && a.textContent !== b.textContent) b.classList.add('roll');
+    }
     nodes.set(key, node);
     return node;
   });
   list._nodes = nodes;
   wanted.forEach((n, i) => { if (list.children[i] !== n) list.insertBefore(n, list.children[i] ?? null); });
   while (list.children.length > wanted.length) list.lastChild.remove();
+  if (!animate) return;
+  for (const [k, n] of nodes) {
+    const by = tops.has(k) ? tops.get(k) - n.offsetTop : null;
+    if (by && Math.abs(by) < 400) n.animate([{ transform: `translateY(${by}px)` }, { transform: 'none' }], { duration: 380, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  }
 }
+
+const skeleton = n => Array.from({ length: n }, (_, i) => ['skeleton' + i, () => el('li', 'skeleton', el('i'), el('b'), el('i'))]);
 
 function status(node, text) { node.textContent = text ?? ''; node.hidden = !text; }
 
 function stationRow(s) {
-  const a = el('a', 'stop', el('span', 'dest', s.name),
-    s.dist != null ? el('span', 'dist', s.dist < 1000 ? `${Math.round(s.dist / 10) * 10} m` : `${(s.dist / 1000).toFixed(1)} km`) : null,
-    el('span', 'modes', ...s.modes.map(m => el('span', 'dot ' + m, t('m_' + m)))));
+  const meters = s.dist == null ? '' : s.dist < 1000 ? `${Math.round(s.dist / 10) * 10} m` : `${(s.dist / 1000).toFixed(1)} km`;
+  const a = el('a', 'stop', el('span', 'pictos', ...s.modes.slice(0, 2).map(picto)), el('span', 'dest', s.name),
+    meters ? el('span', 'dist', el('strong', '', meters), s.dist < 3000 ? t('walk', { n: Math.max(1, Math.round(s.dist * 1.3 / 80)) }) : '') : null,
+    s.lines?.length ? el('span', 'serves', ...s.lines.map(l => badge(l.line, l.mode, l.look))) : null);
   a.href = '#/s/' + encodeURIComponent(s.id);
   return el('li', '', a);
 }
@@ -132,12 +191,57 @@ function alertBox(x) {
   return box;
 }
 
+// --- sky ---------------------------------------------------------------------
+
+// Every shade keeps white text readable. Listed by height of the sun, in degrees.
+const SKY = [
+  [-14, [6, 9, 38], [18, 22, 78], [44, 40, 118]],
+  [-5, [24, 24, 84], [82, 42, 122], [160, 60, 108]],
+  [3, [36, 52, 138], [118, 66, 146], [184, 78, 66]],
+  [13, [10, 58, 150], [20, 88, 184], [36, 112, 190]],
+];
+
+/** Height of the sun over central Switzerland, precise enough for a backdrop. */
+function sun(s) {
+  const days = s / 86400 - 10957.5, rad = Math.PI / 180;
+  const g = (357.53 + .98560028 * days) * rad;
+  const l = (280.46 + .98564736 * days + 1.915 * Math.sin(g)) * rad;
+  const dec = Math.asin(.3978 * Math.sin(l));
+  const ra = Math.atan2(.9175 * Math.sin(l), Math.cos(l));
+  const hour = ((18.6974 + 24.06570983 * days) * 15 + 8.2) * rad - ra;
+  return Math.asin(Math.sin(46.9 * rad) * Math.sin(dec) + Math.cos(46.9 * rad) * Math.cos(dec) * Math.cos(hour)) / rad;
+}
+
+function setSky(s) {
+  const h = sun(s);
+  let i = SKY.findIndex(x => x[0] > h);
+  if (i < 0) i = SKY.length - 1;
+  const b = SKY[i], a = SKY[Math.max(0, i - 1)];
+  const f = a === b ? 0 : Math.min(1, (h - a[0]) / (b[0] - a[0]));
+  const root = document.documentElement.style;
+  [1, 2, 3].forEach(n => root.setProperty('--sky' + n, `rgb(${a[n].map((x, k) => Math.round(x + (b[n][k] - x) * f)).join(' ')})`));
+}
+
 // --- home -------------------------------------------------------------------
 
 const home = {
-  favs: store.get('favs') ?? [], editing: false, timer: 0, query: null,
+  favs: store.get('favs') ?? [], editing: false, tab: store.get('tab') ?? 'favs',
 
-  enter() { this.draw(); this.refresh(); if (store.get('located')) this.locate(); },
+  enter() {
+    this.show(this.tab);
+    this.draw();
+    this.refresh();
+    if (store.get('located')) this.locate();
+  },
+  show(tab) {
+    this.tab = tab;
+    store.set('tab', tab);
+    for (const x of ['favs', 'near']) {
+      $('tab-' + x).setAttribute('aria-pressed', x === tab);
+      $('pane-' + x).hidden = x !== tab;
+    }
+    $('home-title').textContent = $('home').querySelector('.mini').textContent = t(tab === 'favs' ? 'favorites' : 'nearby');
+  },
   async refresh() {
     try {
       const r = await api('/favorites?departures=1');
@@ -148,28 +252,41 @@ const home = {
     this.draw();
   },
   draw() {
+    setSky(now());
+    $('today').textContent = `${longDay(now())}, ${clock(now())}`;
     $('no-favs').hidden = this.favs.length > 0 || !this.loaded;
     $('edit').hidden = !this.favs.length;
     $('edit').textContent = t(this.editing ? 'done' : 'edit');
-    patch($('favs'), this.favs.map((f, i) => [f.id, () => this.card(f, i)]));
+    patch($('favs'), this.favs.length || this.loaded ? this.favs.map((f, i) => [f.id, () => this.card(f, i)]) : []);
   },
   card(f, i) {
-    const link = el('a', 'fav-name', el('span', 'dest', f.name),
-      f.line ? el('span', 'fav-line', f.line, f.to ? ' → ' + f.to : '') : null);
+    const next = f.departures.filter(d => d.est >= now() - 60);
+    const [first] = next;
+    const link = el('a', 'fav-name',
+      f.line ? badge(f.line, first?.mode ?? f.mode ?? 'bus', first?.look ?? f.look) : el('span', 'pictos', ...(f.modes ?? []).slice(0, 2).map(picto)),
+      el('span', 'to', el('span', 'dest', f.line && f.to ? f.to : f.name), f.line ? el('span', 'fav-line', f.name) : null));
     link.href = '#/s/' + encodeURIComponent(f.station) + (f.line ? '?' + new URLSearchParams({ line: f.line, ...(f.to && { to: f.to }) }) : '');
-    const li = el('li', 'fav', link);
+    const li = el('li', 'card fav', link);
     if (this.editing) {
       const b = (act, sign, dis) => {
-        const x = el('button', 'icon', sign);
+        const x = el('button', 'round flat', sign);
         x.dataset.act = act; x.dataset.id = f.id; x.disabled = dis;
         x.setAttribute('aria-label', `${t(act)}: ${f.name}`);
         return x;
       };
       li.append(el('div', 'tools', b('up', '↑', i === 0), b('down', '↓', i === this.favs.length - 1), b('remove', '×', false)));
-    } else {
-      const next = f.departures.filter(d => d.est >= now() - 60);
-      li.append(...(next.length ? next.map(d => departureRow(d, 'live')) : [el('p', 'hint', this.loaded ? t('noDepartures') : t('loading'))]));
-    }
+    } else if (!first) {
+      li.append(el('p', 'hint', this.loaded ? t('noDepartures') : t('loading')));
+    } else if (f.line && f.to) {
+      // One line, one direction: the next times side by side.
+      li.append(el('div', 'times3', ...next.map(d => {
+        const a = el('a', d.status === 'canceled' || d.status === 'skipped' ? 'off' : '', countdown(d, 'live'),
+          el('span', 'sub', el('time', '', clock(d.sched)), ' ', d.delay == null && d.status === 'scheduled' ? '' : delayTag(d)));
+        a.href = `#/t/${d.trip}?s=${d.stop}`;
+        return a;
+      })));
+      if (first.vehicle) li.append(el('p', 'vehicle', vehicleText(first.vehicle, f.name)));
+    } else li.append(...next.map(d => departureRow(d, 'live', f.name)));
     return li;
   },
   async tool(act, id) {
@@ -201,21 +318,35 @@ const home = {
       $('locate').hidden = false;
     }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
   },
-  async search(q) {
+  tick() { this.draw(); },
+};
+
+// --- search -----------------------------------------------------------------
+
+const search = {
+  enter() { setSky(now()); this.run($('q').value); },
+  refresh() {},
+  tick() {},
+  async run(q) {
     this.query?.abort();
     q = q.trim();
-    $('start').hidden = !!q;
-    $('results').hidden = !q;
-    if (!q) { $('results').replaceChildren(); status($('search-status')); return; }
+    $('results-title').textContent = t(q ? 'results' : 'recent');
+    if (!q) {
+      const recent = store.get('recent') ?? [];
+      $('results-title').hidden = !recent.length;
+      $('results').replaceChildren(...recent.map(stationRow));
+      status($('search-status'));
+      return;
+    }
     this.query = new AbortController();
     try {
-      const near = this.pos ? `&lat=${this.pos.latitude.toFixed(3)}&lon=${this.pos.longitude.toFixed(3)}` : '';
-      const list = await api('/stations?q=' + encodeURIComponent(q) + near, { signal: this.query.signal });
+      const at = home.pos ? `&lat=${home.pos.latitude.toFixed(3)}&lon=${home.pos.longitude.toFixed(3)}` : '';
+      const list = await api('/stations?q=' + encodeURIComponent(q) + at, { signal: this.query.signal });
+      $('results-title').hidden = !list.length;
       $('results').replaceChildren(...list.map(stationRow));
       status($('search-status'), list.length ? '' : t('noResults', { q }));
     } catch (e) { if (e.name !== 'AbortError') status($('search-status'), t('failed')); }
   },
-  tick() { this.draw(); },
 };
 
 // --- station ----------------------------------------------------------------
@@ -225,6 +356,7 @@ const SPAN = 48; // hours in each direction
 const PAGE = 25;
 
 const station = {
+  group: store.get('group') === true,
   enter(id, params) {
     const same = this.id === id && this.line === (params.get('line') ?? '') && this.to === (params.get('to') ?? '');
     if (!same || !this.at) {
@@ -232,7 +364,11 @@ const station = {
       Object.assign(this, { id, line: params.get('line') ?? '', to: params.get('to') ?? '', later: PAGE, earlier: 0, past: [], next: [], loaded: false });
       if (!sameStop) {
         Object.assign(this, { at: null, info: null });
-        $('s-name').textContent = home.favs.find(f => f.station === id)?.name ?? '';
+        const known = home.favs.find(f => f.station === id) ?? (store.get('recent') ?? []).find(r => r.id === id);
+        this.name(known?.name ?? '');
+        $('s-modes').replaceChildren(...(known?.modes ?? []).map(picto));
+        $('deps')._nodes = null;
+        $('deps').replaceChildren();
         $('lines').replaceChildren();
         $('heads').hidden = true;
         this.loadInfo();
@@ -242,13 +378,17 @@ const station = {
     this.draw();
     this.refresh();
   },
+  name(x) { $('s-name').textContent = $('station').querySelector('.mini').textContent = x; },
   async loadInfo() {
     const id = this.id;
     try {
       const info = await api('/stations/' + encodeURIComponent(id));
       if (id !== this.id) return;
       this.info = info;
-      $('s-name').textContent = info.name;
+      this.name(info.name);
+      $('s-modes').replaceChildren(...info.modes.map(picto));
+      const { lines, ...rest } = info;
+      store.set('recent', [{ ...rest, lines: lines.slice(0, 8).map(({ heads, ...l }) => l) }, ...(store.get('recent') ?? []).filter(r => r.id !== id)].slice(0, 8));
       this.chips();
     } catch (e) { if (e.status === 404 && id === this.id) status($('deps-status'), t('gone')); }
   },
@@ -262,7 +402,7 @@ const station = {
     const at = this.at ? '&at=' + this.at : '';
     try {
       const [next, past] = await Promise.all([
-        api(`${base}&limit=${this.later}${at}`, { signal }),
+        api(`${base}&limit=${this.group ? 100 : this.later}${at}`, { signal }),
         this.earlier ? api(`${base}&dir=earlier&limit=${this.earlier}${at}`, { signal }) : null,
       ]);
       if (signal.aborted) return;
@@ -274,6 +414,37 @@ const station = {
     this.draw();
   },
   draw() {
+    setSky(this.at ?? now());
+    $('by-time').setAttribute('aria-pressed', !this.group);
+    $('by-line').setAttribute('aria-pressed', this.group);
+    $('deps').hidden = this.group;
+    $('groups').hidden = !this.group;
+    if (this.group) this.drawGroups(); else this.drawList();
+    const none = this.loaded && !this.next.length;
+    status($('deps-status'), this.failed && !this.loaded ? t('failed') : none ? t('noDepartures') : '');
+    $('later').hidden = this.group || !this.loaded || this.next.length < this.later || this.later >= 100;
+    $('earlier').hidden = this.group || !this.loaded || this.earlier >= 100;
+    this.drawAlerts();
+    this.drawStar();
+    this.drawTime();
+  },
+  drawGroups() {
+    const by = new Map();
+    for (const d of this.next) {
+      if (!this.at && d.est < now() - 75) continue;
+      const k = [d.mode, d.line, d.to].join('|');
+      if (!by.has(k)) by.set(k, []);
+      by.get(k).push(d);
+    }
+    const mode = this.at ? 'clock' : 'live';
+    patch($('groups'), !this.loaded ? skeleton(6) : [...by].map(([k, list]) => [k, () => {
+      const rest = list.slice(1, 4).map(d => el('time', d.status === 'canceled' ? 'struck' : '', clock(d.est)));
+      const li = el('li', 'card', departureRow(list[0], mode, $('s-name').textContent));
+      if (rest.length) li.append(el('p', 'then', t('then'), ...rest));
+      return li;
+    }]));
+  },
+  drawList() {
     const seen = new Set();
     const rows = [];
     let day = dayName(this.at ?? now(), now());
@@ -282,20 +453,14 @@ const station = {
       seen.add(d.id);
       const name = dayName(d.est, now());
       if (name !== day) { day = name; rows.push(['day' + name + rows.length, () => el('li', 'day', name)]); }
-      rows.push([d.id, () => el('li', '', departureRow(d, mode))]);
+      rows.push([d.id, () => el('li', '', departureRow(d, mode, $('s-name').textContent))]);
     };
     if (this.past.length) day = '';
     for (const d of this.past) if (!this.next.some(n => n.id === d.id)) add(d, 'past');
     if (this.past.length) rows.push(['cut', () => el('li', 'cut', this.at ? clock(this.at) : t('now'))]);
     // Between two refreshes, vehicles that just left drop off the live list.
     for (const d of this.next) if (this.at || d.est >= now() - 75 || d.status === 'canceled') add(d, this.at ? 'clock' : 'live');
-    patch($('deps'), rows);
-    status($('deps-status'), this.failed && !this.loaded ? t('failed') : !this.loaded ? t('loading') : this.next.length ? '' : t('noDepartures'));
-    $('later').hidden = !this.loaded || this.next.length < this.later || this.later >= 100;
-    $('earlier').hidden = !this.loaded || this.earlier >= 100;
-    this.drawAlerts();
-    this.drawStar();
-    this.drawTime();
+    patch($('deps'), this.loaded ? rows : skeleton(8));
   },
   drawAlerts() {
     const list = this.alerts ?? [];
@@ -318,7 +483,7 @@ const station = {
     const lines = this.info?.lines ?? [];
     $('lines').hidden = lines.length < 2 && !this.line;
     $('lines').replaceChildren(chip(t('all'), !this.line, '', 'line'),
-      ...lines.map(l => chip(badge(l.line, l.mode), l.line === this.line, l.line, 'line')));
+      ...lines.map(l => chip(badge(l.line, l.mode, l.look), l.line === this.line, l.line, 'line')));
     const heads = [...new Set(lines.filter(l => l.line === this.line).flatMap(l => l.heads))];
     $('heads').hidden = !this.line || heads.length < 2;
     $('heads').replaceChildren(chip(t('everyDirection'), !this.to, '', 'to'), ...heads.map(h => chip(h, h === this.to, h, 'to')));
@@ -388,6 +553,8 @@ const station = {
   },
   drawTime(at = this.at) {
     const s = at ?? now();
+    if (this.dragging) setSky(s);
+    $('station').classList.toggle('elsewhen', !!at);
     $('when-text').textContent = at ? `${dayName(s, now())} ${clock(s)}` : `${t('now')} ${clock(s)}`;
     $('to-now').hidden = !at;
     if (document.activeElement !== $('when')) $('when').value = toLocal(s);
@@ -415,10 +582,15 @@ const station = {
 
 const trip = {
   enter(ref, params) {
+    setSky(now());
     const s = params.get('s');
     if (ref !== this.ref) {
-      Object.assign(this, { ref, data: null, scrolled: false });
-      $('t-title').replaceChildren();
+      Object.assign(this, { ref, data: null, scrolled: false, placed: false });
+      $('t-title').textContent = '';
+      $('t-line').replaceChildren();
+      $('marker').hidden = true;
+      $('t-now').hidden = true;
+      $('trip').style.removeProperty('--tint');
       $('t-sub').textContent = '';
       $('t-stops').replaceChildren();
       $('t-stops')._nodes = null;
@@ -443,7 +615,9 @@ const trip = {
   draw() {
     const d = this.data;
     if (!d) return;
-    $('t-title').replaceChildren(badge(d.line, d.mode), ' ', d.to);
+    $('t-title').textContent = $('trip').querySelector('.mini').textContent = d.to;
+    $('t-line').replaceChildren(badge(d.line, d.mode, d.look));
+    $('trip').style.setProperty('--tint', d.look.bg ?? (d.look.logo && !/^(s|r)(-|$)/.test(d.look.logo) ? '#eb0000' : 'var(--accent)'));
     $('t-sub').textContent = [d.operator, d.mode === 'train' && d.number, d.added && t('added')].filter(Boolean).join(' · ');
     const last = d.stops.length - 1;
     const time = (s, delay) => {
@@ -465,9 +639,35 @@ const trip = {
       return el('li', [i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
     }]));
     $('t-alerts').replaceChildren(...d.alerts.map(alertBox));
+    this.drawVehicle(d, leaves, next);
     if (!this.scrolled) {
       this.scrolled = true;
       $('t-stops').children[Math.max(0, Math.min(this.from, next) - 1)]?.scrollIntoView({ block: 'center' });
+    }
+  },
+  drawVehicle(d, leaves, next) {
+    const marker = $('marker'), card = $('t-now'), li = $('t-stops').children;
+    const running = !d.canceled && next > 0 && next < d.stops.length;
+    marker.hidden = !running;
+    const s = d.stops[Math.min(next, d.stops.length - 1)];
+    const m = late(s.depDelay ?? s.arrDelay);
+    const how = m == null ? '' : m === 0 ? t('onTime') : t(m > 0 ? 'late' : 'early', { n: Math.abs(m) });
+    card.hidden = d.canceled || (next === 0 && m == null);
+    card.replaceChildren(el('strong', '', next === d.stops.length ? t('arrived') : next === 0 ? t('waiting', { s: d.stops[0].name }) : t('towards', { s: s.name })),
+      how && el('span', m > 0 ? 'bad' : 'good', how));
+    if (!running) return;
+    // Glide between two stops in proportion to the time left. This is an estimate.
+    const arrives = s.arr + (s.arrDelay ?? s.depDelay ?? 0);
+    const part = Math.min(1, Math.max(0, (now() - leaves[next - 1]) / Math.max(1, arrives - leaves[next - 1])));
+    const a = li[next - 1].offsetTop, b = li[next].offsetTop;
+    const move = `translateY(${a + (b - a) * part}px)`;
+    if (this.placed) marker.style.transform = move;
+    else {
+      marker.style.transition = 'none';
+      marker.style.transform = move;
+      marker.offsetTop; // apply the position before transitions come back
+      marker.style.transition = '';
+      this.placed = true;
     }
   },
   tick() { this.draw(); },
@@ -475,29 +675,52 @@ const trip = {
 
 // --- navigation -------------------------------------------------------------
 
-const views = { home, station, trip };
+const views = { home, search, station, trip };
 let current = null;
 let depth = 0;
 const scrolls = new Map();
 
 function route() {
+  const back = navigatingBack;
+  const go = () => show(back);
+  const from = current?.name;
+  navigatingBack = false;
+  // The keyboard only opens if the field is focused right away, so search skips the animation.
+  if (!from || !document.startViewTransition || calm.matches || nativeSwipe || location.hash === '#/search') return go();
+  let move;
+  try {
+    move = document.startViewTransition({ update: go, types: [back ? 'back' : 'forward'] });
+  } catch { move = document.startViewTransition(go); }
+  move.ready.catch(() => {}); // skipped by a newer navigation
+  setTimeout(() => move.skipTransition(), 600); // never leave a slow phone on the old page
+}
+
+function show(back) {
   const [path, query = ''] = location.hash.slice(1).split('?');
   const [, kind, id] = path.split('/');
-  const name = kind === 's' && id ? 'station' : kind === 't' && id ? 'trip' : 'home';
+  const name = kind === 's' && id ? 'station' : kind === 't' && id ? 'trip' : kind === 'search' ? 'search' : 'home';
   if (current) scrolls.set(current.hash, scrollY);
   $('login').hidden = true;
   for (const v of Object.keys(views)) $(v).hidden = v !== name;
-  const known = current && scrolls.has(location.hash) && navigatingBack;
-  navigatingBack = false;
   current = { name, hash: location.hash };
-  scrollTo(0, known ? scrolls.get(location.hash) : 0);
   views[name].enter(id && decodeURIComponent(id), new URLSearchParams(query));
+  scrollTo(0, back ? scrolls.get(location.hash) ?? 0 : 0);
+  if (name === 'search' && !back) $('q').focus();
+  scrolled();
 }
+
+/** The page title moves into the top bar once it scrolls away. */
+function scrolled() {
+  if (current) $(current.name).classList.toggle('scrolled', scrollY > 70);
+}
+addEventListener('scroll', scrolled, { passive: true });
+let nativeSwipe = false;
 let navigatingBack = false;
-addEventListener('popstate', () => { navigatingBack = true; });
+addEventListener('popstate', e => { navigatingBack = !forward; forward = false; nativeSwipe = !!e.hasUAVisualTransition; });
+let forward = false;
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href^="#"]');
-  if (a) { depth++; setTimeout(() => { navigatingBack = false; }); }
+  if (a) { depth++; forward = a.hash !== location.hash; }
   if (e.target.closest('[data-back]')) {
     if (depth > 0) { depth--; history.back(); } else location.hash = '#/';
   }
@@ -515,14 +738,19 @@ function showLogin() {
 // --- events -----------------------------------------------------------------
 
 $('search-form').addEventListener('submit', e => { e.preventDefault(); $('q').blur(); });
+$('go-search').addEventListener('click', () => { $('q').value = ''; });
 let typing;
-$('q').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => home.search($('q').value), 120); });
+$('q').addEventListener('input', () => { clearTimeout(typing); typing = setTimeout(() => search.run($('q').value), 120); });
 $('edit').addEventListener('click', () => { home.editing = !home.editing; home.draw(); });
 $('favs').addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (b) home.tool(b.dataset.act, +b.dataset.id).catch(() => home.refresh());
 });
-$('ask-location').addEventListener('click', () => home.locate());
+$('ask-location').querySelector('button').addEventListener('click', () => home.locate());
+for (const x of ['favs', 'near']) $('tab-' + x).addEventListener('click', () => { home.show(x); scrollTo(0, 0); });
+const setGroup = on => { station.group = on; store.set('group', on); station.loaded = station.loaded && !on; station.draw(); station.refresh(); };
+$('by-time').addEventListener('click', () => setGroup(false));
+$('by-line').addEventListener('click', () => setGroup(true));
 $('locate').addEventListener('click', () => home.locate());
 
 $('star').addEventListener('click', () => station.toggleStar());
@@ -571,7 +799,7 @@ const currentArgs = () => {
 $('logout').addEventListener('click', async () => {
   const res = await fetch('/auth/logout', { method: 'POST' }).catch(() => null);
   if (!res?.ok) return;
-  localStorage.removeItem('favs');
+  for (const k of ['favs', 'recent']) localStorage.removeItem(k);
   location.replace('/');
 });
 
@@ -587,6 +815,7 @@ function applyLang() {
     $('version').textContent = v ? t('version', { v: `${v.slice(6)}.${v.slice(4, 6)}.${v.slice(0, 4)}` }) : '';
   }
   if (station.info) station.chips();
+  station.railStart = 0;
   banner();
 }
 

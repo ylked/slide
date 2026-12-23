@@ -29,6 +29,17 @@ Authentik: OAuth2/OpenID provider, confidential client, redirect URI
 
 The GTFS-RT bindings are pinned to v1.0.0 on purpose; see `feedVersion` in `realtime.go`.
 
+## Line colours and logos
+
+`linestyles.csv` holds line colours, matched to timetable route ids by `tools/linestyles.py` from
+[Träwelling line-colors](https://github.com/Traewelling/line-colors) (CC0) and
+[OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL, credited in Settings). Lines without a known
+colour get a neutral one per vehicle type. Re-run it after a new timetable year.
+
+`web/logos` and `web/modes` are SBB's timetable logos and public transport pictograms, fetched by
+`tools/fetchlogos.py`. [SBB's terms](https://digital.sbb.ch/en/foundation/brand/copyrights) allow them for Swiss
+public transport projects, unmodified and non-commercial. Ask marke@sbb.ch before any other use.
+
 ## Test
 
     go test ./...                                 # logic

@@ -5,7 +5,7 @@
 <title>Slide</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#262b7c">
+<meta name="theme-color" content="#0b1040">
 <meta name="description" content="Next departures in Switzerland, live">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -20,7 +20,7 @@
 </head>
 <body>
 <main id="login" class="login" hidden>
-  <img src="/icons/icon.svg" alt="" width="88" height="88">
+  <img src="/icons/icon.svg" alt="" width="92" height="92">
   <h1>Slide</h1>
   <p data-t="tagline"></p>
   <p id="login-error" class="notice" role="alert" hidden></p>
@@ -28,73 +28,74 @@
 </main>
 
 <div id="home" class="view" hidden>
-  <header class="sign">
-    <div class="bar">
-      <h1>Slide</h1>
-      <button id="open-settings" class="icon" data-label="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button>
-    </div>
-    <form id="search-form" role="search">
-      <input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" aria-controls="results">
-    </form>
-  </header>
+  <div class="sky" aria-hidden="true"></div>
+  <header class="top"><h2 class="mini" aria-hidden="true"></h2><button id="open-settings" class="round" data-label="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button></header>
+  <div class="hero"><p id="today"></p><h1 id="home-title"></h1></div>
   <p class="notice" data-banner hidden></p>
   <main>
-    <p id="search-status" class="hint" role="status" hidden></p>
-    <ul id="results" class="stations" hidden></ul>
-    <div id="start">
-      <section>
-        <div class="heading"><h2 data-t="favorites"></h2><button id="edit" class="text" hidden></button></div>
-        <ul id="favs"></ul>
-        <p id="no-favs" class="hint" data-t="noFavorites" hidden></p>
-      </section>
-      <section>
-        <div class="heading"><h2 data-t="nearby"></h2><button id="locate" class="text" data-t="refresh" hidden></button></div>
-        <button id="ask-location" class="primary" data-t="useLocation"></button>
-        <p id="near-status" class="hint" role="status" hidden></p>
-        <ul id="near" class="stations"></ul>
-      </section>
-    </div>
+    <section id="pane-favs">
+      <ul id="favs"></ul>
+      <div id="no-favs" class="empty" hidden><p data-t="noFavorites"></p><a class="primary" href="#/search" data-t="search"></a></div>
+      <button id="edit" class="more" hidden></button>
+    </section>
+    <section id="pane-near" hidden>
+      <div id="ask-location" class="empty"><p data-t="whyLocation"></p><button class="primary" data-t="useLocation"></button></div>
+      <p id="near-status" class="hint" role="status" hidden></p>
+      <ul id="near" class="card stations"></ul>
+      <button id="locate" class="more" data-t="refresh" hidden></button>
+    </section>
+  </main>
+  <nav class="dock">
+    <div class="tabs glass"><button id="tab-favs" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg><span data-t="favorites"></span></button><button id="tab-near" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4 4 10.6l7 2.4 2.4 7z"/></svg><span data-t="nearby"></span></button></div>
+    <a id="go-search" class="round glass big" href="#/search" data-label="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></a>
+  </nav>
+</div>
+
+<div id="search" class="view" hidden>
+  <div class="sky" aria-hidden="true"></div>
+  <header class="top"><button class="round" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+    <form id="search-form" role="search"><input id="q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" aria-controls="results"></form></header>
+  <p class="notice" data-banner hidden></p>
+  <main>
+    <h2 id="results-title" class="over"></h2>
+    <p id="search-status" class="hint over" role="status" hidden></p>
+    <ul id="results" class="card stations"></ul>
   </main>
 </div>
 
 <div id="station" class="view" hidden>
-  <header class="sign">
-    <div class="bar">
-      <button class="icon" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
-      <h1 id="s-name"></h1>
-      <button id="star" class="icon" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg></button>
-    </div>
-    <div class="when">
-      <button id="to-now" class="pill" data-t="now" hidden></button>
-      <label class="time"><span id="when-text"></span><input id="when" type="datetime-local" data-label="chooseTime"></label>
-    </div>
-    <div class="rail-wrap"><div id="rail" class="rail" tabindex="0" role="slider" data-label="slideTime"><div id="ticks"></div></div></div>
-  </header>
+  <div class="sky" aria-hidden="true"></div>
+  <header class="top"><button class="round" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h2 class="mini" aria-hidden="true"></h2><button id="star" class="round" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg></button></header>
+  <div class="hero"><div id="s-modes" class="pictos"></div><h1 id="s-name"></h1></div>
   <p class="notice" data-banner hidden></p>
   <main>
+    <div class="switch" role="group" data-label="display"><button id="by-time" data-t="byTime"></button><button id="by-line" data-t="byLine"></button></div>
     <div id="lines" class="chips" role="group" data-label="lines"></div>
     <div id="heads" class="chips small" role="group" data-label="direction" hidden></div>
     <details id="alerts" class="alerts" hidden><summary></summary><div></div></details>
     <button id="earlier" class="more" data-t="earlier"></button>
-    <ol id="deps" class="deps"></ol>
+    <ol id="deps" class="card deps"></ol>
+    <ul id="groups"></ul>
     <p id="deps-status" class="hint" role="status" hidden></p>
     <button id="later" class="more" data-t="later" hidden></button>
   </main>
+  <div class="dock"><div class="timebar glass">
+    <div class="when"><button id="to-now" class="pill" data-t="now" hidden></button>
+      <label class="time"><span id="when-text"></span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="3"/><path d="M4 10h16M8.5 3v4m7-4v4"/></svg><input id="when" type="datetime-local" data-label="chooseTime"></label></div>
+    <div class="rail-wrap"><div id="rail" class="rail" tabindex="0" role="slider" data-label="slideTime"><div id="ticks"></div></div></div>
+  </div></div>
 </div>
 
 <div id="trip" class="view" hidden>
-  <header class="sign">
-    <div class="bar">
-      <button class="icon" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
-      <h1 id="t-title"></h1>
-    </div>
-    <p id="t-sub" class="sub"></p>
-  </header>
+  <div class="sky" aria-hidden="true"></div>
+  <header class="top"><button class="round" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h2 class="mini" aria-hidden="true"></h2></header>
+  <div class="hero"><div id="t-line"></div><h1 id="t-title"></h1><p id="t-sub"></p></div>
   <p class="notice" data-banner hidden></p>
   <main>
     <p id="t-status" class="hint" role="status" hidden></p>
+    <p id="t-now" class="now-card" hidden></p>
     <div id="t-alerts" class="alerts open"></div>
-    <ol id="t-stops" class="route"></ol>
+    <div class="card route"><ol id="t-stops"></ol><span id="marker" aria-hidden="true" hidden></span></div>
   </main>
 </div>
 
@@ -104,7 +105,7 @@
     <select id="lang"><option value="" data-t="automatic"></option><option value="fr">Français</option><option value="en">English</option></select></label>
   <p id="account"></p>
   <p id="install" class="hint" data-t="install" hidden></p>
-  <p class="hint"><span data-t="source"></span> <a href="https://opentransportdata.swiss" target="_blank" rel="noopener">opentransportdata.swiss</a><br><span id="version"></span></p>
+  <p class="hint"><span data-t="source"></span> <a href="https://opentransportdata.swiss" target="_blank" rel="noopener">opentransportdata.swiss</a><br><span data-t="colours"></span> <a href="https://github.com/Traewelling/line-colors" target="_blank" rel="noopener">Träwelling</a>, <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">© OpenStreetMap</a><br><span id="version"></span></p>
   <form method="dialog" class="actions"><button type="button" id="logout" class="text danger" data-t="signOut"></button><button class="primary" data-t="done" autofocus></button></form>
 </dialog>
 </body>
