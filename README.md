@@ -40,6 +40,10 @@ colour get a neutral one per vehicle type. Re-run it after a new timetable year.
 `tools/fetchlogos.py`. [SBB's terms](https://digital.sbb.ch/en/foundation/brand/copyrights) allow them for Swiss
 public transport projects, unmodified and non-commercial. Ask marke@sbb.ch before any other use.
 
+The home screen icon is drawn in `tools/touchicon.svg` and exported to `web/icons` as `touch.png` (1024 px), `512.png`
+and `192.png`. Keep its background one flat colour and its shapes solid: iOS 26 needs that to tell them apart for its
+clear and tinted looks. iOS only reads the icon when the app is added to the home screen.
+
 ## Following and notifications
 
 Users can follow a trip (once, or on chosen weekdays) and a line. The server checks followed trips after every
