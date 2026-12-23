@@ -10,7 +10,9 @@ Go and PostgreSQL, no frontend build step.
 
 The app listens on `PORT` (8090). Point an HTTPS reverse proxy at it: iOS needs HTTPS
 for location and installation. The first start downloads and imports the timetable,
-which takes a minute or two. `/healthz` reports health.
+which takes a minute or two. For uptime
+monitors, `/health` needs no login and answers 200, or 503 with the reasons when the database is down, the timetable is
+missing or expired, or live data is over 10 minutes old. (`/healthz` is the container's own check.)
 
 Authentik: OAuth2/OpenID provider, confidential client, redirect URI
 `<PUBLIC_URL>/auth/callback`. Use its application policies to choose who gets in.

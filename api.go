@@ -109,6 +109,7 @@ func (a *App) routes() http.Handler {
 		}
 		io.WriteString(w, "ok\n")
 	})
+	m.HandleFunc("GET /health", a.health)
 	m.HandleFunc("GET /auth/login", a.auth.login)
 	m.HandleFunc("GET /auth/callback", a.auth.callback)
 	m.HandleFunc("POST /auth/logout", a.auth.logout)
