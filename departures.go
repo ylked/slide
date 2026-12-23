@@ -388,35 +388,47 @@ type TripView struct {
 	Now      int64      `json:"now"`
 }
 
-func (a *App) trip(ctx context.Context, f *Feed, k tripKey) (*TripView, error) {
-	var t Trip
-	var l *Live
-	v := &TripView{Now: time.Now().Unix()}
+// runOf finds a run in the timetable, or among the extra trips of the realtime feed.
+func (a *App) runOf(ctx context.Context, f *Feed, k tripKey) (*Trip, *Extra, error) {
 	a.rt.mu.RLock()
 	x := a.rt.extras[k]
 	a.rt.mu.RUnlock()
 	if x != nil {
-		t, l, v.Added = x.Trip, x.Live, true
+		return &x.Trip, x, nil
+	}
+	rows, err := a.db.Query(ctx, `SELECT idx, route, service, headsign, number, st FROM `+f.Schema+`.trips WHERE jkey=$1`, k.JKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	var t *Trip
+	var c Trip
+	var st []byte
+	if _, err = pgx.ForEachRow(rows, []any{&c.Idx, &c.Route, &c.Service, &c.Head, &c.Number, &st}, func() error {
+		if t == nil || f.active(c.Service, k.Day) {
+			n := c
+			n.JKey, n.Stops = k.JKey, unpackStops(st)
+			t = &n
+		}
+		return nil
+	}); err != nil {
+		return nil, nil, err
+	}
+	if t == nil {
+		return nil, nil, pgx.ErrNoRows
+	}
+	return t, nil, nil
+}
+
+func (a *App) trip(ctx context.Context, f *Feed, k tripKey) (*TripView, error) {
+	v := &TripView{Now: time.Now().Unix()}
+	t, x, err := a.runOf(ctx, f, k)
+	if err != nil {
+		return nil, err
+	}
+	var l *Live
+	if x != nil {
+		l, v.Added = x.Live, true
 	} else {
-		rows, err := a.db.Query(ctx, `SELECT idx, route, service, headsign, number, st FROM `+f.Schema+`.trips WHERE jkey=$1`, k.JKey)
-		if err != nil {
-			return nil, err
-		}
-		var c Trip
-		var st []byte
-		found := false
-		if _, err = pgx.ForEachRow(rows, []any{&c.Idx, &c.Route, &c.Service, &c.Head, &c.Number, &st}, func() error {
-			if !found || f.active(c.Service, k.Day) {
-				t, found = c, true
-				t.Stops = unpackStops(st)
-			}
-			return nil
-		}); err != nil {
-			return nil, err
-		}
-		if !found {
-			return nil, pgx.ErrNoRows
-		}
 		m, err := a.rt.lookup(ctx, []tripKey{k})
 		if err != nil {
 			return nil, err
@@ -447,7 +459,7 @@ func (a *App) trip(ctx context.Context, f *Feed, k tripKey) (*TripView, error) {
 		}
 		v.Stops = append(v.Stops, ts)
 	}
-	v.Alerts = a.alerts.match(max(v.Now, v.Stops[0].Dep), nil, map[string]bool{r.ID: true})
+	v.Alerts = a.alerts.match(max(v.Now, v.Stops[0].Dep), nil, map[string]bool{baseID(r.ID): true})
 	v.Alerts = append(a.alerts.matchTrip(k), v.Alerts...)
 	return v, nil
 }

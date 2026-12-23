@@ -152,6 +152,7 @@ func (rt *Realtime) run(ctx context.Context) {
 		} else if d := time.Since(t0); d > 10*time.Second {
 			log.Printf("realtime: slow update, %s", d.Round(time.Millisecond))
 		}
+		rt.app.checkTrips(ctx)
 		if time.Since(lastSave) > 2*time.Minute {
 			rt.save(ctx)
 			lastSave = time.Now()

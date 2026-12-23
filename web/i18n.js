@@ -1,5 +1,15 @@
 const texts = {
   en: {
+    follow: 'Following', followTrip: 'Follow this trip', followThis: 'Follow', following: 'Following', unfollow: 'Stop following', cancel: 'Cancel', saveFollow: 'Follow',
+    boardAt: 'I get on at', alightAt: 'I get off at', remind: 'Remind me', repeat: 'Repeat', nowhere: 'Not set', never: 'No reminder', before: '{n} min before',
+    once: 'Only this trip. Choose days to follow this departure every week.', weekly: 'This departure, every week on the chosen days.',
+    followedTrips: 'Trips', followedLines: 'Lines', noTrips: 'Open any departure and tap “Follow”: you get a reminder, and news of delays, platform changes and cancellations.',
+    noLines: 'Open a stop, choose a line and tap “Line alerts” to hear about its disruptions.',
+    notifications: 'Notifications', turnOn: 'Turn on', turnOff: 'Turn off', pushOff: 'Off on this phone.', pushOn: 'On for this phone.', pushDenied: 'Blocked. Allow them in Settings › Notifications › Slide.',
+    pushInstall: 'Add Slide to your home screen first: iPhone only allows notifications for installed apps.', pushNone: 'This browser does not support notifications.',
+    quiet: 'No line alerts from 22:00 to 06:00', testPush: 'Send a test', testSent: 'Sent. It should appear within seconds.', testFailed: 'It could not be delivered. Turn notifications off and on again.',
+    lineAlerts: 'Line {l} alerts', lineAlertsOn: 'Line {l} alerts are on', allGood: 'No disruption', share: 'Share', copied: 'Copied',
+    directions: '{n} min walk', leaveIn: 'leave in {n} min', leaveNow: 'leave now', arrival: 'Arrival {s}', everyDays: 'Every {d}', notRunning: 'No upcoming departure found.', ended: 'Finished', editFollow: 'Edit', openStop: 'Stop',
     whyLocation: 'See the stops around you, with their lines and distance.', display: 'Display', byTime: 'By time', byLine: 'By line',
     recent: 'Recent stops', results: 'Stops', min: 'min', walk: '{n} min walk', atStop: 'At {s}', away1: '1 stop away', awayN: '{n} stops away',
     waiting: 'Not started yet, leaves from {s}', here: 'Arriving', towards: 'Next stop: {s}', arrived: 'Trip finished', then: 'then',
@@ -29,6 +39,16 @@ const texts = {
     m_train: 'Train', m_metro: 'Metro', m_tram: 'Tram', m_bus: 'Bus', m_boat: 'Boat', m_cable: 'Cable car',
   },
   fr: {
+    follow: 'Suivi', followTrip: 'Suivre cette course', followThis: 'Suivre', following: 'Suivie', unfollow: 'Ne plus suivre', cancel: 'Annuler', saveFollow: 'Suivre',
+    boardAt: 'Je monte à', alightAt: 'Je descends à', remind: 'Me prévenir', repeat: 'Répéter', nowhere: 'Non précisé', never: 'Pas de rappel', before: '{n} min avant',
+    once: 'Uniquement cette course. Choisissez des jours pour suivre ce départ chaque semaine.', weekly: 'Ce départ, chaque semaine aux jours choisis.',
+    followedTrips: 'Courses', followedLines: 'Lignes', noTrips: 'Ouvrez un départ et touchez « Suivre » : vous recevrez un rappel, puis les retards, changements de quai et suppressions.',
+    noLines: 'Ouvrez un arrêt, choisissez une ligne et touchez « Alertes ligne » pour connaître ses perturbations.',
+    notifications: 'Notifications', turnOn: 'Activer', turnOff: 'Désactiver', pushOff: 'Désactivées sur ce téléphone.', pushOn: 'Activées sur ce téléphone.', pushDenied: 'Bloquées. Autorisez-les dans Réglages › Notifications › Slide.',
+    pushInstall: 'Ajoutez d’abord Slide à l’écran d’accueil : l’iPhone n’autorise les notifications que pour les apps installées.', pushNone: 'Ce navigateur ne gère pas les notifications.',
+    quiet: 'Pas d’alerte de ligne de 22:00 à 06:00', testPush: 'Envoyer un test', testSent: 'Envoyé. Il devrait apparaître en quelques secondes.', testFailed: 'Envoi impossible. Désactivez puis réactivez les notifications.',
+    lineAlerts: 'Alertes ligne {l}', lineAlertsOn: 'Alertes ligne {l} activées', allGood: 'Aucune perturbation', share: 'Partager', copied: 'Copié',
+    directions: '{n} min à pied', leaveIn: 'partir dans {n} min', leaveNow: 'partir maintenant', arrival: 'Arrivée {s}', everyDays: 'Chaque {d}', notRunning: 'Aucun prochain départ trouvé.', ended: 'Terminée', editFollow: 'Modifier', openStop: 'Arrêt',
     whyLocation: 'Voyez les arrêts autour de vous, avec leurs lignes et la distance.', display: 'Affichage', byTime: 'Par heure', byLine: 'Par ligne',
     recent: 'Arrêts récents', results: 'Arrêts', min: 'min', walk: '{n} min à pied', atStop: 'À {s}', away1: 'à 1 arrêt', awayN: 'à {n} arrêts',
     waiting: 'Pas encore parti, départ de {s}', here: 'À l’approche', towards: 'Prochain arrêt : {s}', arrived: 'Course terminée', then: 'puis',
@@ -76,6 +96,8 @@ export const clock = fmt({ hour: '2-digit', minute: '2-digit' });
 export const longDay = fmt({ weekday: 'long', day: 'numeric', month: 'long' });
 export const weekday = fmt({ weekday: 'short', day: 'numeric', month: 'short' });
 const iso = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Zurich', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+/** Short weekday names, Monday first. */
+export const dayNames = () => Array.from({ length: 7 }, (_, i) => new Intl.DateTimeFormat(lang, { weekday: 'short', timeZone: 'UTC' }).format(Date.UTC(2024, 0, 1 + i)).replace('.', ''));
 /** Swiss wall-clock time as "YYYY-MM-DDTHH:MM", whatever the phone's time zone. */
 export const toLocal = s => iso.format(s * 1000).replace(' ', 'T');
 export function fromLocal(v) {

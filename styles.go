@@ -39,7 +39,7 @@ var lineStyles = func() map[string]Look {
 }()
 
 func lookOf(r *Route) *Look {
-	l, ok := lineStyles["route,"+yearRe.ReplaceAllString(r.ID, "")]
+	l, ok := lineStyles["route,"+baseID(r.ID)]
 	if !ok {
 		l, ok = lineStyles["line,"+r.AgencyID+"|"+r.Line]
 	}

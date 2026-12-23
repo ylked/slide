@@ -29,6 +29,28 @@ CREATE TABLE IF NOT EXISTS favorites (
 CREATE TABLE IF NOT EXISTS live (
   day int NOT NULL, jkey bigint NOT NULL, data json NOT NULL,
   PRIMARY KEY (day, jkey)) WITH (fillfactor = 70);
+ALTER TABLE users ADD COLUMN IF NOT EXISTS quiet boolean NOT NULL DEFAULT true;
+CREATE TABLE IF NOT EXISTS push_keys (
+  id boolean PRIMARY KEY CHECK (id), private text NOT NULL, public text NOT NULL);
+CREATE TABLE IF NOT EXISTS push_subs (
+  endpoint text PRIMARY KEY, user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+  p256dh text NOT NULL, auth text NOT NULL, lang text NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS push_subs_user ON push_subs (user_id);
+CREATE TABLE IF NOT EXISTS follow_trips (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+  station text NOT NULL, name text NOT NULL, line text NOT NULL, mode text NOT NULL, head text NOT NULL,
+  dep int NOT NULL, weekdays int NOT NULL, lead int NOT NULL, alight text NOT NULL,
+  day int NOT NULL, jkey bigint NOT NULL, state jsonb NOT NULL DEFAULT '{}');
+CREATE TABLE IF NOT EXISTS follow_lines (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+  station text NOT NULL, name text NOT NULL, line text NOT NULL, mode text NOT NULL, routes text[] NOT NULL,
+  UNIQUE (user_id, station, line, mode));
+CREATE TABLE IF NOT EXISTS sent (
+  user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE, key text NOT NULL,
+  at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (user_id, key));
 `
 
 func openDB(ctx context.Context, url string) (*pgxpool.Pool, error) {

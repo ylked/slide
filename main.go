@@ -24,6 +24,8 @@ type App struct {
 	rt     *Realtime
 	alerts *Alerts
 	auth   *Auth
+	push   *Push
+	occ    occCache
 	oldKey map[string]int
 	imp    atomic.Pointer[string]
 }
@@ -65,6 +67,7 @@ func newApp(cfg Config, db *pgxpool.Pool) *App {
 	a := &App{cfg: cfg, db: db, oldKey: map[string]int{}}
 	a.rt = newRealtime(a)
 	a.alerts = &Alerts{app: a}
+	a.push = &Push{app: a}
 	a.auth = &Auth{app: a, secure: strings.HasPrefix(cfg.PublicURL, "https://")}
 	return a
 }
@@ -89,6 +92,9 @@ func main() {
 	}
 	defer db.Close()
 	a := newApp(cfg, db)
+	if err := a.push.setup(ctx); err != nil {
+		log.Fatalf("notification keys: %v", err)
+	}
 	a.chooseFeed(ctx, "")
 
 	var wg sync.WaitGroup

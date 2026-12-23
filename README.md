@@ -40,6 +40,17 @@ colour get a neutral one per vehicle type. Re-run it after a new timetable year.
 `tools/fetchlogos.py`. [SBB's terms](https://digital.sbb.ch/en/foundation/brand/copyrights) allow them for Swiss
 public transport projects, unmodified and non-commercial. Ask marke@sbb.ch before any other use.
 
+## Following and notifications
+
+Users can follow a trip (once, or on chosen weekdays) and a line. The server checks followed trips after every
+realtime update and followed lines after every update of the disruption messages, then sends Web Push
+notifications. It adds no calls to the open data API. No setup is needed: the signing keys are created on first
+start and kept in the database, so losing the database means every phone must turn notifications on again.
+
+The server needs outgoing HTTPS to the push services (`*.push.apple.com`, `fcm.googleapis.com`,
+`updates.push.services.mozilla.com`, `*.notify.windows.com`). On iPhone, notifications only work once the app is on
+the home screen.
+
 ## Test
 
     go test ./...                                 # logic

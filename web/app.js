@@ -1,4 +1,4 @@
-import { t, setLang, lang, clock, weekday, longDay, dayName, toLocal, fromLocal } from './i18n.js';
+import { t, setLang, lang, clock, weekday, longDay, dayName, dayNames, toLocal, fromLocal } from './i18n.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, ...kids) => {
@@ -222,6 +222,9 @@ function setSky(s) {
   [1, 2, 3].forEach(n => root.setProperty('--sky' + n, `rgb(${a[n].map((x, k) => Math.round(x + (b[n][k] - x) * f)).join(' ')})`));
 }
 
+const weekdayIndex = s => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'Europe/Zurich' }).format(s * 1000));
+const TABS = ['favs', 'near', 'follow'];
+
 // --- home -------------------------------------------------------------------
 
 const home = {
@@ -236,13 +239,15 @@ const home = {
   show(tab) {
     this.tab = tab;
     store.set('tab', tab);
-    for (const x of ['favs', 'near']) {
+    for (const x of TABS) {
       $('tab-' + x).setAttribute('aria-pressed', x === tab);
       $('pane-' + x).hidden = x !== tab;
     }
-    $('home-title').textContent = $('home').querySelector('.mini').textContent = t(tab === 'favs' ? 'favorites' : 'nearby');
+    $('home-title').textContent = $('home').querySelector('.mini').textContent = t({ favs: 'favorites', near: 'nearby', follow: 'follow' }[tab]);
+    follow.draw();
   },
   async refresh() {
+    follow.refresh();
     try {
       const r = await api('/favorites?departures=1');
       this.favs = r.favorites;
@@ -253,6 +258,7 @@ const home = {
   },
   draw() {
     setSky(now());
+    follow.draw();
     $('today').textContent = `${longDay(now())}, ${clock(now())}`;
     $('no-favs').hidden = this.favs.length > 0 || !this.loaded;
     $('edit').hidden = !this.favs.length;
@@ -306,6 +312,7 @@ const home = {
     navigator.geolocation.getCurrentPosition(async p => {
       store.set('located', true);
       this.pos = p.coords;
+      this.posAt = Date.now();
       try {
         const list = await api(`/nearby?lat=${p.coords.latitude.toFixed(5)}&lon=${p.coords.longitude.toFixed(5)}`);
         $('near').replaceChildren(...list.map(stationRow));
@@ -319,6 +326,177 @@ const home = {
     }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
   },
   tick() { this.draw(); },
+};
+
+// --- notifications ----------------------------------------------------------
+
+const push = {
+  key: '',
+  async current() {
+    const reg = await navigator.serviceWorker?.getRegistration();
+    return reg?.pushManager?.getSubscription() ?? null;
+  },
+  async save(sub) {
+    const j = sub.toJSON();
+    await api('/push', { method: 'POST', body: { endpoint: j.endpoint, keys: j.keys, lang } });
+  },
+  /** Must be called from a tap: the permission question is refused otherwise. */
+  async enable() {
+    if (!('Notification' in window) || !('PushManager' in window)) return false;
+    if (await Notification.requestPermission() !== 'granted') { this.draw(); return false; }
+    const reg = await navigator.serviceWorker.ready;
+    if (!this.key) this.key = (await api('/follows')).pushKey;
+    const raw = atob(this.key.replaceAll('-', '+').replaceAll('_', '/'));
+    const sub = await reg.pushManager.getSubscription() ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: Uint8Array.from(raw, c => c.charCodeAt(0)) });
+    await this.save(sub);
+    this.draw();
+    return true;
+  },
+  async disable() {
+    const sub = await this.current();
+    if (sub) {
+      await api('/push', { method: 'DELETE', body: { endpoint: sub.endpoint } }).catch(() => {});
+      await sub.unsubscribe();
+    }
+    this.draw();
+  },
+  async draw() {
+    const can = 'Notification' in window && 'PushManager' in window;
+    const ios = /iPhone|iPad/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const sub = can ? await this.current().catch(() => null) : null;
+    this.on = !!sub && Notification.permission === 'granted';
+    const text = !can ? (ios ? 'pushInstall' : 'pushNone') : Notification.permission === 'denied' ? 'pushDenied' : this.on ? 'pushOn' : 'pushOff';
+    $('push-text').textContent = t(text);
+    $('push-on').hidden = !can || Notification.permission === 'denied';
+    $('push-on').textContent = t(this.on ? 'turnOff' : 'turnOn');
+    $('push-on').classList.toggle('soft', this.on);
+    $('quiet-row').hidden = $('push-test').hidden = !this.on;
+  },
+};
+
+// --- followed trips and lines -----------------------------------------------
+
+const follow = {
+  trips: [], lines: [], loaded: false,
+
+  async refresh() {
+    try {
+      const r = await api('/follows');
+      Object.assign(this, { trips: r.trips, lines: r.lines, loaded: true });
+      push.key = r.pushKey;
+      if (document.activeElement !== $('quiet')) $('quiet').checked = r.quiet;
+    } catch (e) { if (e.status) console.warn(e); }
+    this.draw();
+    if (current?.name === 'station') station.drawBell();
+    if (current?.name === 'trip') trip.drawFollow();
+  },
+  draw() {
+    const soon = this.trips.filter(f => f.next && !f.ended && f.next.est - now() < 5400);
+    patch($('coming'), soon.map(f => [f.id, () => this.card(f)]));
+    patch($('trips'), this.trips.map(f => [f.id, () => this.card(f)]));
+    patch($('flines'), this.lines.map(l => [l.id, () => this.line(l)]));
+    $('no-trips').hidden = !this.loaded || this.trips.length > 0;
+    $('no-lines').hidden = !this.loaded || this.lines.length > 0;
+  },
+  card(f) {
+    const d = f.next;
+    const li = el('li', 'card fav follow');
+    if (d) {
+      const row = departureRow(d, d.est - now() < 5400 && !f.ended ? 'live' : 'clock', f.name);
+      row.querySelector('.to').insertBefore(el('span', 'fav-line', f.name), row.querySelector('.sub'));
+      if (f.ended) row.classList.add('past');
+      li.append(row);
+    } else li.append(el('div', 'fav-name', badge(f.line, f.mode, null), el('span', 'to', el('span', 'dest', f.to), el('span', 'fav-line', f.name))), el('p', 'hint', t('notRunning')));
+    if (d && f.arrive && !f.ended) {
+      const m = late(f.arrive.est - f.arrive.sched);
+      const part = Math.min(1, Math.max(0, (now() - d.est) / Math.max(1, f.arrive.est - d.est)));
+      const bar = el('span', 'progress', el('i'));
+      bar.firstChild.style.width = Math.round(part * 100) + '%';
+      li.append(el('p', 'arrive', el('span', '', t('arrival', { s: f.arrive.name })), el('strong', m > 0 ? 'bad' : '', clock(f.arrive.est))), bar);
+    }
+    const names = dayNames();
+    const days = names.filter((_, i) => f.weekdays & (1 << i));
+    const when = f.ended ? t('ended') : days.length === 7 ? t('everyDays', { d: lang === 'fr' ? 'jour' : 'day' }) : days.length ? t('everyDays', { d: days.join(', ') }) : d ? dayName(d.sched, now()) : '';
+    const edit = el('button', 'text', t('editFollow'));
+    edit.dataset.edit = f.id;
+    li.append(el('p', 'foot', el('span', '', when + (f.lead && !f.ended ? ` · ${t('before', { n: f.lead })}` : '')), edit));
+    return li;
+  },
+  line(l) {
+    const off = el('button', 'text danger', t('remove'));
+    off.dataset.unline = l.id;
+    const li = el('li', 'card fav', el('div', 'fav-name', badge(l.line, l.mode, l.look), el('span', 'to', el('span', 'dest', l.name),
+      el('strong', l.alerts.length ? 'bad' : 'good', l.alerts.length === 0 ? t('allGood') : l.alerts.length === 1 ? t('alerts1') : t('alertsN', { n: l.alerts.length }))), off));
+    if (l.alerts.length) li.append(el('div', 'alerts open', ...l.alerts.map(alertBox)));
+    return li;
+  },
+
+  // The sheet either adds a trip or edits a followed one.
+  open({ trip: ref, stop, stops, line, to, item }) {
+    this.sheet = { ref, item, stops };
+    const pick = (id, options, value) => {
+      $(id).replaceChildren(...options.map(([v, label]) => new Option(label, v)));
+      $(id).value = value;
+    };
+    $('sheet-title').textContent = t(item ? 'editFollow' : 'followTrip');
+    $('sheet-trip').textContent = `${line} → ${to}`;
+    const last = stops.length - 1;
+    pick('f-from', stops.slice(0, last).map((s, i) => [i, `${clock(s.dep)}  ${s.name}`]), stop);
+    $('f-from').disabled = !!item;
+    const offAt = () => pick('f-alight', [['', t('nowhere')], ...stops.map((s, i) => [s.station, `${clock(s.arr)}  ${s.name}`, i]).filter(x => x[2] > +$('f-from').value)], '');
+    offAt();
+    $('f-from').onchange = offAt;
+    if (item?.alight) $('f-alight').value = item.alight;
+    if ($('f-alight').selectedIndex < 0) $('f-alight').value = '';
+    pick('f-lead', [[0, t('never')], ...[5, 10, 15, 20, 30, 45].map(n => [n, t('before', { n })])], item?.lead ?? store.get('lead') ?? 10);
+    $('f-days').replaceChildren(...dayNames().map((n, i) => {
+      const b = el('button', 'day-chip', n);
+      b.type = 'button';
+      b.setAttribute('aria-pressed', !!((item?.weekdays ?? 0) & (1 << i)));
+      return b;
+    }));
+    this.daysText();
+    $('f-remove').hidden = !item;
+    $('f-cancel').hidden = !!item;
+    $('f-save').textContent = t(item ? 'done' : 'saveFollow');
+    status($('sheet-error'));
+    $('sheet').showModal();
+  },
+  days: () => [...$('f-days').children].reduce((m, b, i) => m | (b.getAttribute('aria-pressed') === 'true' ? 1 << i : 0), 0),
+  daysText() { $('f-days-text').textContent = t(this.days() ? 'weekly' : 'once'); },
+  async edit(id) {
+    const f = this.trips.find(x => x.id === id);
+    if (!f) return;
+    if (!f.next) { // nothing to configure any more, so offer to drop it
+      await api('/follows/trips/' + id, { method: 'DELETE' });
+      return this.refresh();
+    }
+    const v = await api('/trips/' + f.next.trip);
+    this.open({ stop: f.next.stop, stops: v.stops, line: f.line, to: f.to, item: f });
+  },
+  async save() {
+    const { ref, item } = this.sheet;
+    const options = { weekdays: this.days(), lead: +$('f-lead').value, alight: $('f-alight').value };
+    // Asked first, while the tap still counts as one.
+    const allowed = push.on ? null : push.enable().catch(e => console.warn(e));
+    $('f-save').disabled = true;
+    try {
+      if (item) await api('/follows/trips/' + item.id, { method: 'PUT', body: options });
+      else await api('/follows/trips', { method: 'POST', body: { trip: ref, stop: +$('f-from').value, ...options } });
+      store.set('lead', options.lead);
+      await allowed;
+      $('sheet').close();
+      await this.refresh();
+    } catch { status($('sheet-error'), t('failed')); }
+    $('f-save').disabled = false;
+  },
+  async remove() {
+    try {
+      await api('/follows/trips/' + this.sheet.item.id, { method: 'DELETE' });
+      $('sheet').close();
+      await this.refresh();
+    } catch { status($('sheet-error'), t('failed')); }
+  },
 };
 
 // --- search -----------------------------------------------------------------
@@ -363,7 +541,8 @@ const station = {
       const sameStop = this.id === id;
       Object.assign(this, { id, line: params.get('line') ?? '', to: params.get('to') ?? '', later: PAGE, earlier: 0, past: [], next: [], loaded: false });
       if (!sameStop) {
-        Object.assign(this, { at: null, info: null });
+        Object.assign(this, { at: null, info: null, walk: 0 });
+        $('walk').hidden = true;
         const known = home.favs.find(f => f.station === id) ?? (store.get('recent') ?? []).find(r => r.id === id);
         this.name(known?.name ?? '');
         $('s-modes').replaceChildren(...(known?.modes ?? []).map(picto));
@@ -379,12 +558,47 @@ const station = {
     this.refresh();
   },
   name(x) { $('s-name').textContent = $('station').querySelector('.mini').textContent = x; },
+  /** Walking time from where the phone is, if it may be known. */
+  drawWalk() {
+    const { info } = this, p = home.pos;
+    if (!info) return;
+    if (store.get('located') && (!p || Date.now() - home.posAt > 120000) && !this.asking) {
+      this.asking = true;
+      navigator.geolocation.getCurrentPosition(x => { this.asking = false; home.pos = x.coords; home.posAt = Date.now(); this.drawWalk(); this.draw(); }, () => { this.asking = false; home.posAt = Date.now(); }, { timeout: 10000, maximumAge: 60000 });
+    }
+    const rad = Math.PI / 180;
+    const meters = p ? Math.hypot((info.lon - p.longitude) * Math.cos(info.lat * rad), info.lat - p.latitude) * rad * 6371000 : Infinity;
+    this.walk = meters < 3000 ? Math.max(1, Math.round(meters * 1.3 / 80)) : 0;
+    $('walk').hidden = !this.walk;
+    $('walk').lastElementChild.textContent = t('directions', { n: this.walk });
+    $('walk').href = `https://maps.apple.com/?daddr=${info.lat},${info.lon}&dirflg=w`;
+  },
+  followedLine() { return follow.lines.find(l => l.station === this.id && l.line === this.line); },
+  drawBell() {
+    const on = !!this.followedLine();
+    $('follow-line').hidden = !this.line;
+    $('follow-line').setAttribute('aria-pressed', on);
+    $('follow-line').lastElementChild.textContent = t(on ? 'lineAlertsOn' : 'lineAlerts', { l: this.line });
+  },
+  async toggleLine() {
+    const f = this.followedLine();
+    const allowed = f || push.on ? null : push.enable().catch(e => console.warn(e));
+    $('follow-line').disabled = true;
+    try {
+      if (f) await api('/follows/lines/' + f.id, { method: 'DELETE' });
+      else await api('/follows/lines', { method: 'POST', body: { station: this.id, line: this.line, mode: this.info?.lines.find(l => l.line === this.line)?.mode } });
+      await allowed;
+      await follow.refresh();
+    } catch (e) { console.warn(e); }
+    $('follow-line').disabled = false;
+  },
   async loadInfo() {
     const id = this.id;
     try {
       const info = await api('/stations/' + encodeURIComponent(id));
       if (id !== this.id) return;
       this.info = info;
+      this.drawWalk();
       this.name(info.name);
       $('s-modes').replaceChildren(...info.modes.map(picto));
       const { lines, ...rest } = info;
@@ -425,6 +639,7 @@ const station = {
     $('later').hidden = this.group || !this.loaded || this.next.length < this.later || this.later >= 100;
     $('earlier').hidden = this.group || !this.loaded || this.earlier >= 100;
     this.drawAlerts();
+    this.drawBell();
     this.drawStar();
     this.drawTime();
   },
@@ -448,12 +663,20 @@ const station = {
     const seen = new Set();
     const rows = [];
     let day = dayName(this.at ?? now(), now());
+    let told = this.walk < 2; // tell when to leave for the first vehicle within reach
     const add = (d, mode) => {
       if (seen.has(d.id)) return;
       seen.add(d.id);
       const name = dayName(d.est, now());
       if (name !== day) { day = name; rows.push(['day' + name + rows.length, () => el('li', 'day', name)]); }
-      rows.push([d.id, () => el('li', '', departureRow(d, mode, $('s-name').textContent))]);
+      const spare = Math.floor((d.est - now()) / 60) - this.walk;
+      const go = !told && mode === 'live' && d.status !== 'canceled' && d.status !== 'skipped' && spare >= 0 && spare <= 20;
+      if (go) told = true;
+      rows.push([d.id, () => {
+        const row = departureRow(d, mode, $('s-name').textContent);
+        if (go) row.querySelector('.sub').append(el('strong', 'go', spare ? t('leaveIn', { n: spare }) : t('leaveNow')));
+        return el('li', '', row);
+      }]);
     };
     if (this.past.length) day = '';
     for (const d of this.past) if (!this.next.some(n => n.id === d.id)) add(d, 'past');
@@ -598,6 +821,8 @@ const trip = {
       status($('t-status'), t('loading'));
     }
     this.from = s == null ? -1 : +s;
+    this.drawFollow();
+    if (!follow.loaded) follow.refresh();
     this.refresh();
   },
   async refresh() {
@@ -670,6 +895,26 @@ const trip = {
       this.placed = true;
     }
   },
+  followed() { return follow.trips.find(f => f.next?.trip === this.ref); },
+  drawFollow() {
+    const on = !!this.followed();
+    $('t-follow').setAttribute('aria-pressed', on);
+    $('t-follow').lastElementChild.textContent = t(on ? 'following' : 'followThis');
+  },
+  openFollow() {
+    const d = this.data, item = this.followed();
+    if (!d) return;
+    const stop = item ? item.next.stop : Math.min(Math.max(this.from, 0), d.stops.length - 2);
+    follow.open({ trip: this.ref, stop, stops: d.stops, line: d.line, to: d.to, item });
+  },
+  async share() {
+    const d = this.data;
+    if (!d) return;
+    const s = d.stops[Math.max(this.from, 0)];
+    const m = late(s.depDelay);
+    const text = `${d.line} → ${d.to}, ${s.name}, ${clock(s.dep)}${m ? ` (${minutes(m)} min)` : ''}`;
+    await navigator.share({ text, url: `${location.origin}/${location.hash}` }).catch(() => {});
+  },
   tick() { this.draw(); },
 };
 
@@ -702,6 +947,7 @@ function show(back) {
   if (current) scrolls.set(current.hash, scrollY);
   $('login').hidden = true;
   for (const v of Object.keys(views)) $(v).hidden = v !== name;
+  if (kind === 'follow') home.tab = 'follow'; // from a notification
   current = { name, hash: location.hash };
   views[name].enter(id && decodeURIComponent(id), new URLSearchParams(query));
   scrollTo(0, back ? scrolls.get(location.hash) ?? 0 : 0);
@@ -711,7 +957,9 @@ function show(back) {
 
 /** The page title moves into the top bar once it scrolls away. */
 function scrolled() {
-  if (current) $(current.name).classList.toggle('scrolled', scrollY > 70);
+  if (!current) return;
+  $(current.name).classList.toggle('stuck', scrollY > 2);
+  $(current.name).classList.toggle('scrolled', scrollY > 70);
 }
 addEventListener('scroll', scrolled, { passive: true });
 let nativeSwipe = false;
@@ -747,11 +995,41 @@ $('favs').addEventListener('click', e => {
   if (b) home.tool(b.dataset.act, +b.dataset.id).catch(() => home.refresh());
 });
 $('ask-location').querySelector('button').addEventListener('click', () => home.locate());
-for (const x of ['favs', 'near']) $('tab-' + x).addEventListener('click', () => { home.show(x); scrollTo(0, 0); });
+for (const x of TABS) $('tab-' + x).addEventListener('click', () => { home.show(x); if (x === 'follow') push.draw(); scrollTo(0, 0); });
 const setGroup = on => { station.group = on; store.set('group', on); station.loaded = station.loaded && !on; station.draw(); station.refresh(); };
 $('by-time').addEventListener('click', () => setGroup(false));
 $('by-line').addEventListener('click', () => setGroup(true));
 $('locate').addEventListener('click', () => home.locate());
+
+$('push-on').addEventListener('click', async () => {
+  status($('push-result'));
+  try { await (push.on ? push.disable() : push.enable()); } catch (e) { console.warn(e); status($('push-result'), t('testFailed')); }
+});
+$('push-test').addEventListener('click', () => api('/push/test', { method: 'POST' }).then(() => status($('push-result'), t('testSent')), () => status($('push-result'), t('testFailed'))));
+$('quiet').addEventListener('change', e => api('/prefs', { method: 'PUT', body: { quiet: e.target.checked } }).catch(() => { e.target.checked = !e.target.checked; }));
+for (const list of ['coming', 'trips']) $(list).addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (b) follow.edit(+b.dataset.edit).catch(console.warn); });
+$('flines').addEventListener('click', e => {
+  const b = e.target.closest('[data-unline]');
+  if (b) api('/follows/lines/' + b.dataset.unline, { method: 'DELETE' }).then(() => follow.refresh(), console.warn);
+});
+$('t-follow').addEventListener('click', () => trip.openFollow());
+$('t-share').hidden = !navigator.share;
+$('t-share').addEventListener('click', () => trip.share());
+$('follow-line').addEventListener('click', () => station.toggleLine());
+$('f-days').addEventListener('click', e => {
+  const b = e.target.closest('.day-chip');
+  if (!b) return;
+  // The first day chosen brings the day of this trip along, as it is the one being looked at.
+  if (!follow.days()) {
+    const { stops, item } = follow.sheet;
+    if (!item) $('f-days').children[weekdayIndex(stops[+$('f-from').value].dep)].setAttribute('aria-pressed', 'true');
+    b.setAttribute('aria-pressed', 'true');
+  } else b.setAttribute('aria-pressed', b.getAttribute('aria-pressed') !== 'true');
+  follow.daysText();
+});
+$('f-save').addEventListener('click', () => follow.save());
+$('f-cancel').addEventListener('click', () => $('sheet').close());
+$('f-remove').addEventListener('click', () => follow.remove());
 
 $('star').addEventListener('click', () => station.toggleStar());
 $('lines').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) station.choose(b.dataset.line === station.line ? '' : b.dataset.line, ''); });
@@ -785,10 +1063,12 @@ rail.addEventListener('keydown', e => {
 
 $('open-settings').addEventListener('click', () => $('settings').showModal());
 if (!('closedBy' in HTMLDialogElement.prototype)) {
-  $('settings').addEventListener('click', e => {
-    const r = $('settings').getBoundingClientRect();
-    if (e.target === $('settings') && (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right)) $('settings').close();
-  });
+  for (const box of document.querySelectorAll('dialog')) {
+    box.addEventListener('click', e => {
+      const r = box.getBoundingClientRect();
+      if (e.target === box && (e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right)) box.close();
+    });
+  }
 }
 $('lang').addEventListener('change', e => { store.set('lang', e.target.value); applyLang(); views[current.name].enter(...currentArgs()); });
 const currentArgs = () => {
@@ -797,6 +1077,7 @@ const currentArgs = () => {
   return [id && decodeURIComponent(id), new URLSearchParams(query)];
 };
 $('logout').addEventListener('click', async () => {
+  await push.disable().catch(() => {});
   const res = await fetch('/auth/logout', { method: 'POST' }).catch(() => null);
   if (!res?.ok) return;
   for (const k of ['favs', 'recent']) localStorage.removeItem(k);
@@ -816,6 +1097,7 @@ function applyLang() {
   }
   if (station.info) station.chips();
   station.railStart = 0;
+  push.draw();
   banner();
 }
 
@@ -845,6 +1127,28 @@ if (new URLSearchParams(location.search).has('login')) {
 } else {
   if (location.hash.length > 2) depth = 0;
   route();
-  api('/me').then(me => { account = me; applyLang(); }).catch(() => {});
+  api('/me').then(async me => {
+    account = me;
+    applyLang();
+    // Phones renew their address now and then, and the language may have changed.
+    const sub = await push.current();
+    if (sub && Notification.permission === 'granted') await push.save(sub);
+  }).catch(() => {});
 }
-navigator.serviceWorker?.register('/sw.js');
+navigator.serviceWorker?.register('/sw.js').then(() => push.draw());
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.go) location.hash = e.data.go.replace(/^\/?#?/, ''); });
+
+// Some iOS versions report no status bar height although the page lies under it.
+function fixTop() {
+  if (navigator.standalone !== true) return;
+  const probe = el('div');
+  probe.style.cssText = 'position:fixed;height:env(safe-area-inset-top)';
+  document.body.append(probe);
+  const known = probe.offsetHeight;
+  probe.remove();
+  const tall = Math.max(screen.width, screen.height);
+  const covers = innerHeight > innerWidth && innerHeight >= tall - 4;
+  document.documentElement.style.setProperty('--top-min', known < 20 && covers ? (tall >= 852 ? '59px' : tall >= 812 ? '47px' : '20px') : '0px');
+}
+fixTop();
+addEventListener('resize', fixTop);

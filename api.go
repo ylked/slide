@@ -155,6 +155,16 @@ func (a *App) routes() http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
+	m.HandleFunc("GET /api/follows", a.withFeed(a.getFollows))
+	m.HandleFunc("POST /api/follows/trips", a.withFeed(a.addFollowTrip))
+	m.HandleFunc("PUT /api/follows/trips/{id}", a.auth.require(a.editFollowTrip))
+	m.HandleFunc("DELETE /api/follows/trips/{id}", a.auth.require(a.deleteFollow("follow_trips")))
+	m.HandleFunc("POST /api/follows/lines", a.withFeed(a.addFollowLine))
+	m.HandleFunc("DELETE /api/follows/lines/{id}", a.auth.require(a.deleteFollow("follow_lines")))
+	m.HandleFunc("PUT /api/prefs", a.auth.require(a.setPrefs))
+	m.HandleFunc("POST /api/push", a.auth.require(a.push.subscribe))
+	m.HandleFunc("DELETE /api/push", a.auth.require(a.push.unsubscribe))
+	m.HandleFunc("POST /api/push/test", a.auth.require(a.push.test))
 	m.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeError(w, 404, "not found") })
 	m.Handle("/", static())
 	return a.guard(m)
@@ -240,7 +250,7 @@ func (a *App) getStation(w http.ResponseWriter, r *http.Request, f *Feed) {
 		return lines[x].Line < lines[y].Line
 	})
 	s := &f.Stations[i]
-	writeJSON(w, map[string]any{"id": s.ID, "name": s.Name, "modes": s.Modes, "lines": lines})
+	writeJSON(w, map[string]any{"id": s.ID, "name": s.Name, "modes": s.Modes, "lines": lines, "lat": s.Lat, "lon": s.Lon})
 }
 
 func (a *App) getDepartures(w http.ResponseWriter, r *http.Request, f *Feed) {
@@ -289,7 +299,7 @@ func (a *App) getDepartures(w http.ResponseWriter, r *http.Request, f *Feed) {
 	for i := range deps {
 		d := &deps[i]
 		d.Alert = noted[d.key]
-		routes[f.Routes[d.route].ID] = true
+		routes[baseID(f.Routes[d.route].ID)] = true
 	}
 	writeJSON(w, map[string]any{"name": f.Stations[i].Name, "now": now, "at": at, "departures": deps,
 		"alerts": a.alerts.match(max(at, now), map[string]bool{f.Stations[i].ID: true}, routes), "feed": a.info()})

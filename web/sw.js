@@ -20,3 +20,17 @@ self.addEventListener('fetch', e => {
     return res;
   }));
 });
+
+self.addEventListener('push', e => {
+  const n = e.data?.json() ?? {};
+  e.waitUntil(self.registration.showNotification(n.title ?? 'Slide', { body: n.body, tag: n.tag, icon: '/icons/192.png', data: { url: n.url ?? '/' } }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const { url } = e.notification.data;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async list => {
+    if (!list.length) return self.clients.openWindow(url);
+    const page = await list[0].focus();
+    page.postMessage({ go: url });
+  }));
+});
