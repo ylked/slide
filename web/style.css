@@ -17,6 +17,7 @@
   --warn-ink: light-dark(#573f00, #ffe08a);
   --glass: light-dark(#ffffffe0, #1b1e2be6);
   --edge: light-dark(#ffffff, #ffffff24);
+  --dock-gap: max(.6rem, env(safe-area-inset-bottom) - 1.1rem); /* just above the home indicator */
   --safe-top: max(env(safe-area-inset-top), var(--top-min, 0px));
   --side: max(1rem, env(safe-area-inset-left), env(safe-area-inset-right));
   --spring: cubic-bezier(.2, .9, .25, 1.15);
@@ -37,8 +38,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 
 /* The sky scrolls away with the page and melts into it */
 .view { position: relative; min-height: 100dvh; isolation: isolate; }
-.view > main { max-width: 42rem; margin: auto; padding: 0 var(--side) calc(8rem + env(safe-area-inset-bottom)); }
-#station > main { padding-bottom: calc(11rem + env(safe-area-inset-bottom)); }
+.view > main { max-width: 42rem; margin: auto; padding: 0 var(--side) calc(7.4rem + var(--dock-gap)); }
+#station > main { padding-bottom: calc(10.4rem + var(--dock-gap)); }
 .sky {
   position: absolute; inset: 0 0 auto; height: calc(24rem + var(--safe-top)); z-index: -1;
   background: radial-gradient(90% 60% at 85% 62%, color-mix(in srgb, var(--sky3) 75%, transparent), transparent), linear-gradient(var(--sky1), var(--sky2) 55%, var(--sky3));
@@ -50,11 +51,21 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 /* iOS blurs a little more than the status bar in installed apps, so stay clear of it */
 @media (display-mode: standalone) { .top { padding-top: calc(1rem + var(--safe-top)); } }
 .top { --bar: var(--sky1); }
-.top::before { content: ""; position: absolute; inset: 0 0 -.9rem; z-index: -1; pointer-events: none; opacity: 0; transition: opacity .12s; background: linear-gradient(var(--bar) calc(100% - .9rem), transparent); }
+.top::before { content: ""; position: absolute; inset: 0 0 -.9rem; z-index: -1; pointer-events: none; opacity: 0; background: linear-gradient(var(--bar) calc(100% - .9rem), transparent); }
 #trip .top { --bar: color-mix(in srgb, var(--tint, var(--sky1)) 30%, #0b0d1c); }
 .stuck .top::before, #search .top::before { opacity: 1; }
+/* Scroll events can be late or missing, and this must never leave text under the status bar */
+@supports (animation-timeline: scroll()) {
+  .top::before { animation: bar linear both; animation-timeline: scroll(root); animation-range: 0 3px; }
+  #search .top::before { animation: none; }
+}
+@keyframes bar { from { opacity: 0; } to { opacity: 1; } }
 .mini { flex: 1; min-width: 0; font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; translate: 0 .5rem; transition: opacity .25s, translate .25s; }
 .scrolled .mini { opacity: 1; translate: 0; }
+/* The app name gives way to the page title once that has scrolled away */
+.brand { position: absolute; left: var(--side); bottom: .5rem; height: 2.875rem; display: flex; align-items: center; gap: .6rem; font-size: 1.25rem; font-weight: 750; letter-spacing: -.03em; transition: opacity .25s, translate .25s; }
+.brand img { border-radius: .55rem; box-shadow: 0 0 0 1px #ffffff40; }
+.scrolled .brand { opacity: 0; translate: 0 -.5rem; }
 .round { flex: none; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; border-radius: 50%; background: #ffffff26; box-shadow: inset 0 0 0 1px #ffffff2b; font-size: 1.25rem; transition: scale .25s var(--spring); }
 .round:active, .chip:active, .primary:active { scale: .92; }
 .round svg { width: 1.45rem; }
@@ -156,7 +167,7 @@ li:first-child > .dep:first-child .big svg, .times3 a:first-child .big svg { ani
 .chip .logo { width: 3.6rem; }
 .small .chip { font-size: .93rem; padding: 0 .9rem; }
 
-.dock { position: fixed; inset: auto 0 0; z-index: 4; display: flex; justify-content: center; gap: .7rem; padding: .5rem var(--side) calc(.6rem + env(safe-area-inset-bottom)); pointer-events: none; view-transition-name: dock; }
+.dock { position: fixed; inset: auto 0 0; z-index: 4; display: flex; justify-content: center; gap: .7rem; padding: .5rem var(--side) var(--dock-gap); pointer-events: none; view-transition-name: dock; }
 .dock::before { content: ""; position: absolute; inset: -1.5rem 0 0; z-index: -1; background: linear-gradient(transparent, var(--page) 75%); }
 .dock > * { pointer-events: auto; }
 .glass { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); box-shadow: inset 0 0 0 1px var(--edge), 0 12px 34px -8px #050a2a59; }

@@ -970,6 +970,8 @@ function scrolled() {
   $(current.name).classList.toggle('scrolled', scrollY > 70);
 }
 addEventListener('scroll', scrolled, { passive: true });
+addEventListener('touchend', scrolled, { passive: true });
+setInterval(scrolled, 500); // some scroll events never arrive, notably right after loading
 let nativeSwipe = false;
 let navigatingBack = false;
 addEventListener('popstate', e => { navigatingBack = !forward; forward = false; nativeSwipe = !!e.hasUAVisualTransition; });
