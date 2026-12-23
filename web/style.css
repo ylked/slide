@@ -4,7 +4,6 @@
 :root {
   color-scheme: dark; /* see html */
   transition: --sky1 .7s, --sky2 .7s, --sky3 .7s;
-  --page: light-dark(#eef0f6, #07080f);
   --card: light-dark(#fff, #14161f);
   --lift: light-dark(#e3e6f0, #23263a);
   --ink: light-dark(#10121f, #f3f4fb);
@@ -15,7 +14,7 @@
   --accent: light-dark(#2f45d8, #93a1ff);
   --warn: light-dark(#fff0c4, #352b0c);
   --warn-ink: light-dark(#573f00, #ffe08a);
-  --glass: light-dark(#ffffffe0, #1b1e2be6);
+  --glass: light-dark(#fffffff5, #1b1e2bf2);
   --edge: light-dark(#ffffff, #ffffff24);
   --dock-gap: max(.6rem, env(safe-area-inset-bottom) - 1.1rem); /* just above the home indicator */
   --safe-top: max(env(safe-area-inset-top), var(--top-min, 0px));
@@ -30,7 +29,7 @@
    color scheme. The top of every page is dark, so the root is too, and the light theme starts at the body.
    Every light-dark() variable is resolved where it is used, so nothing else needs to know. */
 html { background: var(--sky1); }
-html:has(#trip:not([hidden])) { background: color-mix(in srgb, var(--tint, var(--sky1)) 30%, #0b0d1c); }
+html:has(#trip:not([hidden])) { background: color-mix(in oklab, var(--tint, var(--sky1)) 30%, #0b0d1c); }
 body { color-scheme: light dark; color: var(--ink); min-height: 100dvh; -webkit-tap-highlight-color: transparent; }
 button, input, select { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; touch-action: manipulation; }
@@ -40,22 +39,27 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 .top :focus-visible, .hero :focus-visible { outline-color: #fff; }
 
-/* The sky scrolls away with the page and melts into it */
-.view { background: var(--page); position: relative; min-height: 100dvh; isolation: isolate; }
+/* One still sky behind everything. The header and the dock paint the very same picture at the very same place, so
+   the page passes under them without any visible edge. */
+.view {
+  position: relative; min-height: 100dvh; isolation: isolate;
+  --a: var(--sky1); --b: var(--sky2); --c3: var(--sky3);
+  --sky:
+    linear-gradient(transparent 30%, light-dark(transparent, #07080fc0)),
+    radial-gradient(120% 55% at 100% 48%, color-mix(in oklab, var(--c3) 85%, transparent), transparent),
+    linear-gradient(in oklab, var(--a), var(--b) 50%, var(--c3));
+}
+#trip {
+  --a: color-mix(in oklab, var(--tint, var(--sky1)) 30%, #0b0d1c);
+  --b: color-mix(in oklab, var(--tint, var(--sky2)) 42%, #10121f);
+  --c3: color-mix(in oklab, var(--tint, var(--sky3)) 56%, #10121f);
+}
 .view > main { max-width: 42rem; margin: auto; padding: 0 var(--side) calc(7.4rem + var(--dock-gap)); }
 #station > main { padding-bottom: calc(10.4rem + var(--dock-gap)); }
-.sky {
-  position: absolute; inset: 0 0 auto; height: calc(24.6rem + var(--safe-top)); z-index: -1;
-  background: radial-gradient(90% 60% at 85% 62%, color-mix(in srgb, var(--sky3) 75%, transparent), transparent), linear-gradient(var(--sky1), var(--sky2) 55%, var(--sky3));
-  mask: linear-gradient(#000 62%, transparent);
-}
-#trip .sky { background: radial-gradient(90% 70% at 90% 60%, color-mix(in srgb, var(--tint, var(--sky2)) 58%, #10121f), transparent), linear-gradient(color-mix(in srgb, var(--tint, var(--sky1)) 30%, #0b0d1c), color-mix(in srgb, var(--tint, var(--sky2)) 48%, #10121f)); }
+.sky { position: fixed; inset: 0 0 auto; height: 100lvh; z-index: -1; background: var(--sky); }
 
 .top { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: .6rem; padding: calc(.5rem + var(--safe-top)) var(--side) .5rem; color: #fff; }
-/* Always opaque, so nothing shows through under the status bar */
-.top { --bar: var(--sky1); background-color: var(--bar); }
-#trip .top { --bar: color-mix(in srgb, var(--tint, var(--sky1)) 30%, #0b0d1c); }
-.top::after { content: ""; position: absolute; inset: 100% 0 auto; height: .9rem; pointer-events: none; background: linear-gradient(var(--bar), transparent); }
+.top::before { content: ""; position: absolute; inset: 0 0 -1rem; z-index: -1; pointer-events: none; background: var(--sky); background-size: 100% 100lvh; background-repeat: no-repeat; -webkit-mask: linear-gradient(#000 calc(100% - 1rem), transparent); mask: linear-gradient(#000 calc(100% - 1rem), transparent); }
 /* Its haze reaches about 20px below the status bar in installed apps, so stay clear of it */
 @media (display-mode: standalone) { .top { padding-top: calc(1.6rem + var(--safe-top)); } }
 .mini { flex: 1; min-width: 0; font-size: 1.05rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; translate: 0 .5rem; transition: opacity .25s, translate .25s; }
@@ -72,7 +76,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 #star[aria-pressed=true] svg { fill: #ffc400; animation: pop .45s var(--spring); }
 @keyframes pop { from { scale: .4; rotate: -40deg; } }
 
-.hero { max-width: 42rem; margin: auto; padding: .9rem var(--side) 1.3rem; color: #fff; transition: opacity .2s; }
+.hero { max-width: 42rem; margin: auto; padding: 1.1rem var(--side) 1.3rem; color: #fff; transition: opacity .2s; }
 .hero h1 { font-size: clamp(1.9rem, 8.6vw, 2.5rem); line-height: 1.06; letter-spacing: -.035em; font-weight: 800; overflow-wrap: anywhere; text-wrap: balance; min-height: 1.06em; }
 .hero p { font-size: .98rem; font-weight: 500; font-variant-numeric: tabular-nums; }
 #today::first-letter { text-transform: uppercase; }
@@ -166,7 +170,7 @@ li:first-child > .dep:first-child .big svg, .times3 a:first-child .big svg { ani
 .small .chip { font-size: .93rem; padding: 0 .9rem; }
 
 .dock { position: fixed; inset: auto 0 0; z-index: 4; display: flex; justify-content: center; gap: .7rem; padding: .5rem var(--side) var(--dock-gap); pointer-events: none; view-transition-name: dock; }
-.dock::before { content: ""; position: absolute; inset: -1.5rem 0 0; z-index: -1; background: linear-gradient(transparent, var(--page) 75%); }
+.dock::before { content: ""; position: absolute; inset: -1.5rem 0 0; z-index: -1; background: var(--sky); background-size: 100% 100lvh; background-position: 0 100%; background-repeat: no-repeat; -webkit-mask: linear-gradient(transparent, #000 70%); mask: linear-gradient(transparent, #000 70%); }
 .dock > * { pointer-events: auto; }
 .glass { background: var(--glass); -webkit-backdrop-filter: blur(24px) saturate(1.8); backdrop-filter: blur(24px) saturate(1.8); box-shadow: inset 0 0 0 1px var(--edge), 0 12px 34px -8px #050a2a59; }
 .tabs { flex: 1; max-width: 24rem; padding: .3rem; }
@@ -207,7 +211,7 @@ li:first-child > .dep:first-child .big svg, .times3 a:first-child .big svg { ani
 .primary { display: block; width: 100%; background: light-dark(#2f45d8, #4a5cf0); color: #fff; font-weight: 700; text-align: center; border-radius: 2rem; padding: .95rem 1.4rem; transition: scale .25s var(--spring); }
 .empty { background: var(--card); border-radius: 1.4rem; padding: 1.4rem; display: grid; gap: 1.1rem; font-size: 1.05rem; box-shadow: 0 10px 30px -12px #0a0f3026; }
 .hint { color: var(--quiet); padding: .8rem .2rem; }
-.hint.over { color: #fff; }
+main > .hint, section > .hint, .hint.over { color: #fff; }
 .pane-near .hint { color: #fff; }
 #near-status { background: var(--card); border-radius: 1.4rem; padding: 1.1rem; }
 .notice { max-width: 40rem; margin: 0 auto .8rem; width: calc(100% - 2 * var(--side)); background: var(--warn); color: var(--warn-ink); padding: .7rem 1rem; border-radius: 1rem; font-size: .95rem; }
@@ -290,7 +294,7 @@ html:active-view-transition-type(back)::view-transition-new(root) { animation-na
 @media (prefers-reduced-transparency: reduce) { .glass { background: var(--card); } }
 
 /* Following */
-.section { width: fit-content; margin: 1.4rem 0 .6rem; padding: .3rem .9rem; border-radius: 2rem; font-size: 1rem; background: var(--card); } /* readable on any sky */
+.section { margin: 1.6rem .2rem .7rem; font-size: 1.2rem; letter-spacing: -.02em; color: #fff; }
 #pane-follow .empty { margin: 0; padding: 1rem; border-radius: 1.3rem; background: var(--card); text-align: start; }
 #coming:not(:empty) { margin-bottom: .8rem; }
 #coming .follow { box-shadow: 0 0 0 2px var(--accent), 0 10px 30px -12px #0a0f3040; }
