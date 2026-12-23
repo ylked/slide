@@ -402,34 +402,73 @@ const follow = {
   card(f) {
     const d = f.next;
     const li = el('li', 'card fav follow');
-    if (d) {
-      const row = departureRow(d, d.est - now() < 5400 && !f.ended ? 'live' : 'clock', f.name);
-      // Half a minute of doubt, as predictions are not exact to the second.
-      const riding = !f.ended && d.est < now() - 30 && d.status !== 'canceled' && d.status !== 'skipped';
-      if (riding) {
-        row.querySelector('.vehicle')?.remove(); // it tells how far the vehicle is from this stop
-        row.querySelector('.big').replaceWith(d.delay == null ? el('span', 'big clock', clock(d.est)) : el('span', 'big gone', t('left')));
-      }
-      row.querySelector('.to').insertBefore(el('span', 'fav-line', f.name), row.querySelector('.sub'));
-      if (f.ended) row.classList.add('past');
-      li.append(row);
-    } else li.append(el('div', 'fav-name', badge(f.line, f.mode, null), el('span', 'to', el('span', 'dest', f.to), el('span', 'fav-line', f.name))), el('p', 'hint', t('notRunning')));
-    if (d && f.arrive && !f.ended && d.status !== 'canceled' && d.status !== 'skipped') {
-      const m = late(f.arrive.est - f.arrive.sched);
-      const part = Math.min(1, Math.max(0, (now() - d.est) / Math.max(1, f.arrive.est - d.est)));
-      const bar = el('span', 'progress', el('i'));
-      bar.firstChild.style.width = Math.round(part * 100) + '%';
-      const left = Math.max(0, Math.ceil((f.arrive.est - now()) / 60));
-      const when = clock(f.arrive.est) + (d.est < now() - 30 ? ` · ${left} ${t('min')}` : '');
-      li.append(el('p', 'arrive', el('span', '', t('arrival', { s: f.arrive.name })), el('strong', m > 0 ? 'bad' : '', when)), bar);
+    const button = (key, name) => { const b = el('button', 'text', t(key)); b.dataset[name] = f.id; return b; };
+    if (!d) {
+      li.append(el('div', 'fav-name', badge(f.line, f.mode, null), el('span', 'to', el('span', 'dest', f.to), el('span', 'fav-line', f.name))),
+        el('p', 'foot', el('span', '', t('notRunning')), button('remove', 'unfollow')));
+      return li;
     }
-    const names = dayNames();
-    const days = names.filter((_, i) => f.weekdays & (1 << i));
-    const when = f.ended ? t('ended') : days.length === 7 ? t('everyDays', { d: lang === 'fr' ? 'jour' : 'day' }) : days.length ? t('everyDays', { d: days.join(', ') }) : d ? dayName(d.sched, now()) : '';
-    const edit = el('button', 'text', t('editFollow'));
-    edit.dataset.edit = f.id;
-    li.append(el('p', 'foot', el('span', '', when + (f.lead && !f.ended ? ` · ${t('before', { n: f.lead })}` : '')), edit));
+    const off = d.status === 'canceled' || d.status === 'skipped';
+    // Half a minute of doubt, as predictions are not exact to the second.
+    const riding = !off && f.arrive && d.est < now() - 30;
+    if (f.ended || riding) this.ride(li, f, off);
+    else {
+      const row = departureRow(d, d.est - now() < 5400 ? 'live' : 'clock', f.name);
+      row.querySelector('.to').insertBefore(el('span', 'fav-line', f.name), row.querySelector('.sub'));
+      li.append(row);
+      if (f.arrive && !f.arrive.terminus && !off) {
+        li.append(el('p', 'arrive', el('span', '', t('arrival', { s: f.arrive.name })), el('strong', late(f.arrive.delay) > 0 ? 'bad' : '', clock(f.arrive.est))));
+      }
+    }
+    this.others(li, f, riding);
+    const days = dayNames().filter((_, i) => f.weekdays & (1 << i));
+    const when = f.ended ? t('ended') : riding ? t('heading', { s: f.to })
+      : (days.length === 7 ? t('everyDays', { d: lang === 'fr' ? 'jour' : 'day' }) : days.length ? t('everyDays', { d: days.join(', ') }) : dayName(d.sched, now())) + (f.lead ? ` · ${t('before', { n: f.lead })}` : '');
+    li.append(el('p', 'foot', el('span', '', when), f.ended ? button('remove', 'unfollow') : button(riding && f.arrive.terminus ? 'chooseStop' : 'editFollow', 'edit')));
     return li;
+  },
+  /** On board, only what lies ahead matters: when it arrives, the next stop, how many are left. */
+  ride(li, f, off) {
+    const d = f.next, a = f.arrive;
+    const row = departureRow({ ...d, to: a.name, sched: a.sched, est: a.est, delay: a.delay, platform: a.platform, platformChanged: a.platformChanged,
+      status: off ? d.status : a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live', vehicle: null }, f.ended ? 'clock' : 'live', '');
+    row.querySelector('.to').prepend(el('span', 'fav-line', t(f.ended ? 'arrivedAt' : a.terminus ? 'terminus' : 'arrivingAt')));
+    li.append(row);
+    if (f.ended) { row.classList.add('past'); return; }
+    const ahead = (f.stops ?? []).filter(s => s.est > now());
+    const last = ahead.length <= 1;
+    const info = el('p', 'ahead', el('strong', last && !a.terminus ? 'good' : '', last ? t(a.terminus ? 'lastStop' : 'offNext') : t('towards', { s: nearName(ahead[0].name, a.name) })),
+      last ? null : el('span', 'quiet', t('stopsLeft', { n: ahead.length })));
+    const bar = el('span', 'progress', el('i'));
+    bar.firstChild.style.width = Math.round(Math.min(1, Math.max(0, (now() - d.est) / Math.max(1, a.est - d.est))) * 100) + '%';
+    li.append(info, bar);
+  },
+  /** The runs just before and after this one to the same place, one tap away. */
+  others(li, f, riding) {
+    if (f.ended || (riding && f.next.est < now() - 900)) return;
+    const make = (o, key) => {
+      if (!o || o.est <= now()) return null;
+      const m = late(o.delay);
+      const b = el('button', key, el('span', 'way', t(key)), badge(o.line, o.mode, o.look), el('strong', m > 0 ? 'bad' : '', clock(o.est)), el('span', 'quiet', t('arrives', { t: clock(o.arrive) })));
+      Object.assign(b.dataset, { switch: f.id, trip: o.trip, stop: o.stop });
+      b.disabled = this.switching;
+      return b;
+    };
+    const before = make(f.before, 'sooner'), after = make(f.after, 'after');
+    if (!before && !after) return;
+    if (riding) li.append(el('p', 'missed', t('missed')));
+    li.append(el('div', 'others', before, after));
+  },
+  async switchTo({ switch: id, trip: to, stop }) {
+    const f = this.trips.find(x => x.id === +id);
+    if (!f?.next || this.switching) return;
+    this.switching = true; // one tap, one step
+    this.draw();
+    try {
+      await api(`/follows/trips/${id}/switch`, { method: 'POST', body: { from: f.next.trip, trip: to, stop: +stop } });
+    } catch (e) { console.warn(e); }
+    this.switching = false;
+    await this.refresh();
   },
   line(l) {
     const off = el('button', 'text danger', t('remove'));
@@ -475,11 +514,7 @@ const follow = {
   daysText() { $('f-days-text').textContent = t(this.days() ? 'weekly' : 'once'); },
   async edit(id) {
     const f = this.trips.find(x => x.id === id);
-    if (!f) return;
-    if (!f.next) { // nothing to configure any more, so offer to drop it
-      await api('/follows/trips/' + id, { method: 'DELETE' });
-      return this.refresh();
-    }
+    if (!f?.next) return;
     const v = await api('/trips/' + f.next.trip);
     this.open({ stop: f.next.stop, stops: v.stops, line: f.line, to: f.to, item: f });
   },
@@ -498,6 +533,10 @@ const follow = {
       await this.refresh();
     } catch { status($('sheet-error'), t('failed')); }
     $('f-save').disabled = false;
+  },
+  async drop(id) {
+    await api('/follows/trips/' + id, { method: 'DELETE' });
+    await this.refresh();
   },
   async remove() {
     try {
@@ -1017,7 +1056,12 @@ $('push-on').addEventListener('click', async () => {
 });
 $('push-test').addEventListener('click', () => api('/push/test', { method: 'POST' }).then(() => status($('push-result'), t('testSent')), () => status($('push-result'), t('testFailed'))));
 $('quiet').addEventListener('change', e => api('/prefs', { method: 'PUT', body: { quiet: e.target.checked } }).catch(() => { e.target.checked = !e.target.checked; }));
-for (const list of ['coming', 'trips']) $(list).addEventListener('click', e => { const b = e.target.closest('[data-edit]'); if (b) follow.edit(+b.dataset.edit).catch(console.warn); });
+for (const list of ['coming', 'trips']) $(list).addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b?.dataset.edit) follow.edit(+b.dataset.edit).catch(console.warn);
+  else if (b?.dataset.unfollow) follow.drop(b.dataset.unfollow).catch(console.warn);
+  else if (b?.dataset.switch) follow.switchTo(b.dataset);
+});
 $('flines').addEventListener('click', e => {
   const b = e.target.closest('[data-unline]');
   if (b) api('/follows/lines/' + b.dataset.unline, { method: 'DELETE' }).then(() => follow.refresh(), console.warn);

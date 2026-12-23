@@ -162,3 +162,26 @@ func TestPushAndLines(t *testing.T) {
 		t.Error("a dead phone must be forgotten")
 	}
 }
+
+func TestRide(t *testing.T) {
+	f := &Feed{Stations: []Station{{ID: "a", Name: "A"}, {ID: "b", Name: "B"}, {ID: "c", Name: "C"}, {ID: "d", Name: "D"}},
+		Stops: []Stop{{Station: 0}, {Station: 1}, {Station: 2, Platform: "1"}, {Station: 3}}}
+	trip := &Trip{Stops: []StopTime{{Stop: 0, Dep: 0}, {Stop: 1, Arr: 60, Dep: 60}, {Stop: 2, Arr: 120, Dep: 120}, {Stop: 3, Arr: 180}}}
+	if goesTo(f, trip.Stops, 0, 2) != 2 || goesTo(f, trip.Stops, 2, 1) != -1 || goesTo(f, trip.Stops, 2, 2) != -1 {
+		t.Error("only stops after boarding count")
+	}
+	base := dayBase(20000)
+	v := &followed{key: tripKey{Day: 20000}, to: 2, alight: base + 150, end: base + 210,
+		live: &Live{Arr: []int16{0, 30, 30, 30}, Skip: []int{1}, Plat: map[int]string{2: "4"}}}
+	x, stops := v.ride(f, trip)
+	if x.Name != "C" || x.Est != base+150 || *x.Delay != 30 || x.Platform != "4" || !x.Changed || x.Terminus || v.arrived() != base+150 {
+		t.Errorf("arrival %+v", x)
+	}
+	if len(stops) != 1 || stops[0].Name != "C" {
+		t.Errorf("a skipped stop is not ahead: %v", stops)
+	}
+	v.to, v.alight, v.live = 3, 0, nil
+	if x, stops = v.ride(f, trip); x.Name != "D" || !x.Terminus || x.Delay != nil || len(stops) != 3 || v.arrived() != base+210 {
+		t.Errorf("without a chosen stop: %+v %v", x, stops)
+	}
+}

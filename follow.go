@@ -33,6 +33,7 @@ type followTrip struct {
 	Alight   string      `json:"alight"`   // station id, or empty
 	Day      int32       `json:"-"`
 	JKey     int64       `json:"-"`
+	Skip     int32       `json:"-"` // service day on which another run was taken instead
 	State    followState `json:"-"`
 }
 
@@ -58,9 +59,22 @@ type followed struct {
 	changed, off        bool
 	alightName          string
 	alightSched, alight int64
+	to                  int // where the ride ends: the stop to get off at, or the last one
+	live                *Live
 }
 
-const followColumns = `id, user_id, station, name, line, mode, head, dep, weekdays, lead, alight, day, jkey, state`
+// arrived is when the ride is over.
+func (v *followed) arrived() int64 {
+	if v.alight != 0 {
+		return v.alight
+	}
+	return v.end
+}
+
+// A finished single trip stays on the list this long after its arrival.
+const keepFinished = 30 * 60
+
+const followColumns = `id, user_id, station, name, line, mode, head, dep, weekdays, lead, alight, day, jkey, skip, state`
 
 func (a *App) followTrips(ctx context.Context, where string, args ...any) ([]*followTrip, error) {
 	rows, err := a.db.Query(ctx, `SELECT `+followColumns+` FROM follow_trips `+where+` ORDER BY dep, id`, args...)
@@ -70,7 +84,7 @@ func (a *App) followTrips(ctx context.Context, where string, args ...any) ([]*fo
 	var out []*followTrip
 	var t followTrip
 	var state []byte
-	_, err = pgx.ForEachRow(rows, []any{&t.ID, &t.User, &t.Station, &t.Name, &t.Line, &t.Mode, &t.Head, &t.Dep, &t.Weekdays, &t.Lead, &t.Alight, &t.Day, &t.JKey, &state}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&t.ID, &t.User, &t.Station, &t.Name, &t.Line, &t.Mode, &t.Head, &t.Dep, &t.Weekdays, &t.Lead, &t.Alight, &t.Day, &t.JKey, &t.Skip, &state}, func() error {
 		c := t
 		c.State = followState{}
 		out = append(out, &c)
@@ -103,10 +117,10 @@ func (a *App) occurrenceOn(ctx context.Context, f *Feed, t *followTrip, day int3
 	if t.Weekdays == 0 && day != t.Day {
 		return nil, nil
 	}
-	if t.Weekdays != 0 && !t.on(day) {
+	if t.Weekdays != 0 && (!t.on(day) || day == t.Skip) {
 		return nil, nil
 	}
-	id := fmt.Sprint(t.ID, "|", day)
+	id := fmt.Sprint(t.ID, "|", day, "|", t.JKey, "|", t.Dep)
 	a.occ.mu.Lock()
 	if a.occ.feed != f || len(a.occ.m) > 5000 {
 		a.occ.feed, a.occ.m = f, map[string]*occurrence{}
@@ -189,6 +203,7 @@ func (a *App) current(ctx context.Context, f *Feed, t *followTrip, o *occurrence
 	v := &followed{key: o.key, stop: o.stop, look: f.Routes[o.trip.Route].Look, sched: d.Sched, est: d.Est, delay: d.Delay,
 		platform: d.Platform, changed: d.Changed, off: d.Status == "canceled" || d.Status == "skipped"}
 	last := len(o.trip.Stops) - 1
+	v.to, v.live = last, l
 	arrival := func(i int) (int64, int64) {
 		sched := base + int64(o.trip.Stops[i].Arr)
 		if x := l.arrDelay(int32(i)); x != noDelay {
@@ -200,7 +215,7 @@ func (a *App) current(ctx context.Context, f *Feed, t *followTrip, o *occurrence
 	if t.Alight != "" {
 		for i := int(o.stop) + 1; i <= last; i++ {
 			if st := &f.Stations[f.Stops[o.trip.Stops[i].Stop].Station]; st.ID == t.Alight {
-				v.alightName = st.Name
+				v.alightName, v.to = st.Name, i
 				v.alightSched, v.alight = arrival(i)
 				break
 			}
@@ -340,12 +355,19 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 			continue
 		}
 		base, n := dayBase(day), now.Unix()
+		once := t.Weekdays == 0
 		if base+int64(o.trip.Stops[o.stop].Dep) > n+4*3600 || base+int64(o.trip.Stops[len(o.trip.Stops)-1].Arr)+maxLate < n {
+			if once && base+int64(o.trip.Stops[o.stop].Dep) < n {
+				return a.forget(ctx, t)
+			}
 			continue
 		}
 		v, err := a.current(ctx, f, t, o)
 		if err != nil {
 			return err
+		}
+		if once && n > v.arrived()+keepFinished {
+			return a.forget(ctx, t)
 		}
 		if n > v.end+1800 {
 			continue
@@ -364,7 +386,7 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 		after, _ := json.Marshal(t.State)
 		if string(before) != string(after) {
 			// Saved first: a repeated notification is worse than a lost one.
-			if _, err := a.db.Exec(ctx, `UPDATE follow_trips SET state=$2 WHERE id=$1`, t.ID, string(after)); err != nil {
+			if _, err := a.db.Exec(ctx, `UPDATE follow_trips SET state=$2 WHERE id=$1 AND day=$3 AND jkey=$4`, t.ID, string(after), t.Day, t.JKey); err != nil {
 				return err
 			}
 		}
@@ -378,10 +400,15 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 		}
 	}
 	if t.Weekdays == 0 && today > t.Day+2 {
-		_, err := a.db.Exec(ctx, `DELETE FROM follow_trips WHERE id=$1`, t.ID)
-		return err
+		return a.forget(ctx, t)
 	}
 	return nil
+}
+
+// forget drops a finished single trip, unless the user changed it in the meantime.
+func (a *App) forget(ctx context.Context, t *followTrip) error {
+	_, err := a.db.Exec(ctx, `DELETE FROM follow_trips WHERE id=$1 AND weekdays=0 AND day=$2 AND jkey=$3`, t.ID, t.Day, t.JKey)
+	return err
 }
 
 func inLang(m map[string]string, lang string) string {
@@ -488,13 +515,241 @@ func (a *App) markSent(ctx context.Context, user int64, x *Alert) (bool, error) 
 
 type followedJSON struct {
 	*followTrip
-	Next   *Departure `json:"next"` // null when it no longer runs
-	Arrive *struct {
-		Name  string `json:"name"`
-		Sched int64  `json:"sched"`
-		Est   int64  `json:"est"`
-	} `json:"arrive"`
-	Ended bool `json:"ended,omitempty"`
+	Next   *Departure   `json:"next"` // null when it no longer runs
+	Arrive *arrivalJSON `json:"arrive"`
+	Stops  []rideStop   `json:"stops,omitempty"` // from the first stop after boarding to the last one of the ride
+	Before *option      `json:"before,omitempty"`
+	After  *option      `json:"after,omitempty"`
+	Ended  bool         `json:"ended,omitempty"`
+}
+
+type arrivalJSON struct {
+	Name     string `json:"name"`
+	Sched    int64  `json:"sched"`
+	Est      int64  `json:"est"`
+	Delay    *int64 `json:"delay"`
+	Platform string `json:"platform,omitempty"`
+	Changed  bool   `json:"platformChanged,omitempty"`
+	Skipped  bool   `json:"skipped,omitempty"`
+	Terminus bool   `json:"terminus,omitempty"` // no stop was chosen
+}
+
+type rideStop struct {
+	Name string `json:"name"`
+	Est  int64  `json:"est"`
+}
+
+// ride describes what remains interesting once on board.
+func (v *followed) ride(f *Feed, trip *Trip) (*arrivalJSON, []rideStop) {
+	base := dayBase(v.key.Day)
+	stops := []rideStop{}
+	var x *arrivalJSON
+	for i := int(v.stop) + 1; i <= v.to; i++ {
+		s := &f.Stops[trip.Stops[i].Stop]
+		sched := base + int64(trip.Stops[i].Arr)
+		x = &arrivalJSON{Name: f.Stations[s.Station].Name, Sched: sched, Est: sched, Platform: s.Platform, Terminus: v.alight == 0}
+		if d := v.live.arrDelay(int32(i)); d != noDelay {
+			n := int64(d)
+			x.Delay, x.Est = &n, sched+n
+		}
+		if v.live != nil {
+			if p, ok := v.live.Plat[i]; ok {
+				x.Platform, x.Changed = p, true
+			}
+			x.Skipped = slices.Contains(v.live.Skip, i)
+		}
+		if !x.Skipped || i == v.to {
+			stops = append(stops, rideStop{x.Name, x.Est})
+		}
+	}
+	return x, stops
+}
+
+// option is another run that can be taken instead.
+type option struct {
+	*Departure
+	Arrive int64 `json:"arrive"`
+}
+
+// goesTo finds where a run calls at a station after a stop, or -1.
+func goesTo(f *Feed, stops []StopTime, from int32, station int32) int {
+	for i := int(from) + 1; i < len(stops); i++ {
+		if f.Stops[stops[i].Stop].Station == station {
+			return i
+		}
+	}
+	return -1
+}
+
+// options finds the runs just before and just after the followed one that have not
+// left yet and go to the same place, or are of the same line if no place was chosen.
+func (a *App) options(ctx context.Context, f *Feed, t *followTrip, v *followed, now int64) (before, after *option, err error) {
+	station, ok := f.stationByID[t.Station]
+	if !ok {
+		return nil, nil, nil
+	}
+	flt := filter{Line: t.Line, Head: t.Head, Mode: t.Mode}
+	dest := int32(-1)
+	routes := map[int32]bool{}
+	if t.Alight != "" {
+		if dest, ok = f.stationByID[t.Alight]; !ok {
+			return nil, nil, nil
+		}
+		flt = filter{}
+		rows, err := a.db.Query(ctx, `SELECT DISTINCT route FROM `+f.Schema+`.lines WHERE station=$1`, dest)
+		if err != nil {
+			return nil, nil, err
+		}
+		list, err := pgx.CollectRows(rows, pgx.RowTo[int32])
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, r := range list {
+			routes[r] = true
+		}
+	}
+	// check returns the option a departure makes, or nil if it does not serve.
+	check := func(d *Departure) (*option, error) {
+		trip, _, err := a.runOf(ctx, f, d.key)
+		if isNoRows(err) {
+			return nil, nil
+		} else if err != nil {
+			return nil, err
+		}
+		if int(d.Stop) >= len(trip.Stops)-1 || dayBase(d.key.Day)+int64(trip.Stops[d.Stop].Dep) != d.Sched {
+			return nil, nil // runs known only by their frequency cannot be followed
+		}
+		i := len(trip.Stops) - 1
+		if dest >= 0 {
+			i = goesTo(f, trip.Stops, d.Stop, dest)
+		}
+		if i < 0 || d.live != nil && slices.Contains(d.live.Skip, i) {
+			return nil, nil
+		}
+		at := dayBase(d.key.Day) + int64(trip.Stops[i].Arr)
+		if x := d.live.arrDelay(int32(i)); x != noDelay {
+			at += int64(x)
+		}
+		return &option{d, at}, nil
+	}
+	from := max(now, v.est)
+	for _, h := range []int64{3600, 6 * 3600} {
+		all, err := a.between(ctx, f, station, now-maxLate, from+h, flt)
+		if err != nil {
+			return nil, nil, err
+		}
+		// Those leaving at the same minute are ordered too, so that none is out of reach.
+		order := func(est, sched int64, ref string) string { return fmt.Sprintf("%012d %012d %s", est, sched, ref) }
+		here := order(v.est, v.sched, tripRef(v.key))
+		var earlier, later []*Departure
+		for i := range all {
+			d := &all[i]
+			if d.Est <= now || d.Est > from+h || d.key == v.key || d.Status == "canceled" || d.Status == "skipped" || (dest >= 0 && d.Status != "added" && !routes[d.route]) ||
+				(d.Sched == v.sched && d.Line == t.Line && d.To == t.Head) { // listed twice in the timetable
+				continue
+			}
+			if order(d.Est, d.Sched, d.Trip) < here {
+				earlier = append(earlier, d)
+			} else {
+				later = append(later, d)
+			}
+		}
+		byTime := func(x, y *Departure) int {
+			return strings.Compare(order(x.Est, x.Sched, x.Trip), order(y.Est, y.Sched, y.Trip))
+		}
+		slices.SortFunc(earlier, func(x, y *Departure) int { return byTime(y, x) })
+		slices.SortFunc(later, byTime)
+		for i := 0; i < len(earlier) && before == nil; i++ {
+			if before, err = check(earlier[i]); err != nil {
+				return nil, nil, err
+			}
+		}
+		for i := 0; i < len(later) && after == nil; i++ {
+			if after, err = check(later[i]); err != nil {
+				return nil, nil, err
+			}
+		}
+		if after != nil {
+			break
+		}
+	}
+	return before, after, nil
+}
+
+// switchFollow replaces the followed run by another one from the same stop.
+func (a *App) switchFollow(w http.ResponseWriter, r *http.Request, f *Feed) {
+	ctx, user := r.Context(), userOf(r).ID
+	id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	var in struct {
+		From, Trip string
+		Stop       int
+	}
+	err := json.NewDecoder(r.Body).Decode(&in)
+	from, e2 := parseTripRef(in.From)
+	k, e3 := parseTripRef(in.Trip)
+	if errors.Join(err, e2, e3) != nil {
+		writeError(w, 400, "bad request")
+		return
+	}
+	list, err := a.followTrips(ctx, `WHERE id=$1 AND user_id=$2`, id, user)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	trip, _, err := a.runOf(ctx, f, k)
+	if len(list) == 0 || isNoRows(err) {
+		writeError(w, 404, "trip not found")
+		return
+	} else if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	old := list[0]
+	if in.Stop < 0 || in.Stop >= len(trip.Stops)-1 || f.Stations[f.Stops[trip.Stops[in.Stop].Stop].Station].ID != old.Station {
+		writeError(w, 400, "bad stop")
+		return
+	}
+	if old.Alight != "" {
+		if dest, ok := f.stationByID[old.Alight]; !ok || goesTo(f, trip.Stops, int32(in.Stop), dest) < 0 {
+			writeError(w, 400, "bad stop")
+			return
+		}
+	}
+	route := &f.Routes[trip.Route]
+	t := &followTrip{Station: old.Station, Name: old.Name, Line: route.Line, Mode: route.Mode, Head: trip.Head, Dep: trip.Stops[in.Stop].Dep,
+		Lead: old.Lead, Alight: old.Alight, Day: k.Day, JKey: k.JKey}
+	// The user has just seen its state, so only what changes from now on is news.
+	v, err := a.current(ctx, f, t, &occurrence{k, trip, int32(in.Stop)})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	evaluate(t, v, time.Now().Unix())
+	for _, x := range a.alerts.matchTrip(k) {
+		t.State.Alerts = append(t.State.Alerts, x.ID)
+	}
+	state, _ := json.Marshal(t.State)
+	err = pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
+		if old.Weekdays == 0 {
+			_, err := tx.Exec(ctx, `UPDATE follow_trips SET line=$2, mode=$3, head=$4, dep=$5, day=$6, jkey=$7, state=$8 WHERE id=$1`,
+				id, t.Line, t.Mode, t.Head, t.Dep, t.Day, t.JKey, string(state))
+			return err
+		}
+		// A weekly trip is only replaced this time. A second tap finds it replaced already.
+		tag, err := tx.Exec(ctx, `UPDATE follow_trips SET skip=$2 WHERE id=$1 AND skip<>$2`, id, from.Day)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO follow_trips (user_id, station, name, line, mode, head, dep, weekdays, lead, alight, day, jkey, state)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10,$11,$12)`,
+			user, t.Station, t.Name, t.Line, t.Mode, t.Head, t.Dep, t.Lead, t.Alight, t.Day, t.JKey, string(state))
+		return err
+	})
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
@@ -508,7 +763,7 @@ func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
 	out := make([]followedJSON, 0, len(trips))
 	var soon []*Departure
 	for _, t := range trips {
-		j := followedJSON{followTrip: t}
+		j, gone := followedJSON{followTrip: t}, false
 		first, last := dayOf(now)-1, dayOf(now)+8
 		if t.Weekdays == 0 {
 			first, last = t.Day, t.Day
@@ -527,9 +782,10 @@ func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
 				serverError(w, r, err)
 				return
 			}
-			until := v.est
-			if v.alight != 0 {
-				until = v.alight
+			until := v.arrived()
+			if t.Weekdays == 0 && until < now.Unix()-keepFinished {
+				gone = true // the next check deletes it
+				break
 			}
 			if t.Weekdays != 0 && until < now.Unix()-120 {
 				continue
@@ -544,21 +800,19 @@ func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
 				d.Status = "live"
 			}
 			d.Alert = len(a.alerts.matchTrip(v.key)) > 0
-			m, err := a.rt.lookup(ctx, []tripKey{v.key})
-			if err != nil {
-				serverError(w, r, err)
-				return
-			}
-			d.live = m[v.key]
+			d.live = v.live
 			soon = append(soon, d)
 			j.Next = d
-			if v.alight != 0 {
-				j.Arrive = &struct {
-					Name  string `json:"name"`
-					Sched int64  `json:"sched"`
-					Est   int64  `json:"est"`
-				}{v.alightName, v.alightSched, v.alight}
+			j.Arrive, j.Stops = v.ride(f, o.trip)
+			if n := now.Unix(); !j.Ended && v.est < n+90*60 && v.est > n-15*60 {
+				if j.Before, j.After, err = a.options(ctx, f, t, v, n); err != nil {
+					serverError(w, r, err)
+					return
+				}
 			}
+		}
+		if gone {
+			continue
 		}
 		out = append(out, j)
 	}

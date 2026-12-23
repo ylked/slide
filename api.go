@@ -158,6 +158,7 @@ func (a *App) routes() http.Handler {
 	m.HandleFunc("GET /api/follows", a.withFeed(a.getFollows))
 	m.HandleFunc("POST /api/follows/trips", a.withFeed(a.addFollowTrip))
 	m.HandleFunc("PUT /api/follows/trips/{id}", a.auth.require(a.editFollowTrip))
+	m.HandleFunc("POST /api/follows/trips/{id}/switch", a.withFeed(a.switchFollow))
 	m.HandleFunc("DELETE /api/follows/trips/{id}", a.auth.require(a.deleteFollow("follow_trips")))
 	m.HandleFunc("POST /api/follows/lines", a.withFeed(a.addFollowLine))
 	m.HandleFunc("DELETE /api/follows/lines/{id}", a.auth.require(a.deleteFollow("follow_lines")))

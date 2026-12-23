@@ -44,7 +44,8 @@ public transport projects, unmodified and non-commercial. Ask marke@sbb.ch befor
 
 Users can follow a trip (once, or on chosen weekdays) and a line. The server checks followed trips after every
 realtime update and followed lines after every update of the disruption messages, then sends Web Push
-notifications. It adds no calls to the open data API. No setup is needed: the signing keys are created on first
+notifications. A followed trip can be swapped for the previous or next run to the same stop; for a weekly one this
+only applies that day. Single trips are removed 30 minutes after they arrive. It adds no calls to the open data API. No setup is needed: the signing keys are created on first
 start and kept in the database, so losing the database means every phone must turn notifications on again.
 
 The server needs outgoing HTTPS to the push services (`*.push.apple.com`, `fcm.googleapis.com`,
