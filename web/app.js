@@ -1,4 +1,5 @@
 import { t, setLang, lang, clock, weekday, longDay, dayName, dayNames, toLocal, fromLocal } from './i18n.js';
+import { makeDemo } from './demo.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, ...kids) => {
@@ -7,10 +8,14 @@ const el = (tag, cls, ...kids) => {
   e.append(...kids.filter(k => k != null && k !== ''));
   return e;
 };
+const isDemo = location.pathname === '/demo';
+const own = k => (isDemo && k !== 'lang' ? 'demo.' : '') + k; // apart from what a signed-in user keeps here
 const store = {
-  get(k) { try { return JSON.parse(localStorage.getItem(k)); } catch { return null; } },
-  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } },
+  get(k) { try { return JSON.parse(localStorage.getItem(own(k))); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem(own(k), JSON.stringify(v)); } catch { /* storage full or blocked */ } },
 };
+
+const demo = isDemo ? makeDemo(store) : null;
 
 // --- time and network -------------------------------------------------------
 
@@ -22,6 +27,18 @@ class HttpError extends Error { constructor(status) { super('HTTP ' + status); t
 
 async function api(path, { method = 'GET', body, signal } = {}) {
   let res;
+  if (demo) {
+    try {
+      const data = await demo.answer(path, { method, body });
+      if (data?.feed) { net.feed = data.feed; net.ok = now(); }
+      net.offline = false;
+      return data;
+    } catch (e) {
+      if (!e.status) net.offline = true;
+      if (e.status === 503) net.feed = { import: 'importing' };
+      throw e;
+    } finally { banner(); }
+  }
   try {
     res = await fetch('/api' + path, {
       method, body: body && JSON.stringify(body), headers: body && { 'Content-Type': 'application/json' },
@@ -235,7 +252,7 @@ const home = {
     this.show(this.tab);
     this.draw();
     this.refresh();
-    if (store.get('located')) this.locate();
+    if (store.get('located') || demo) this.locate();
   },
   show(tab) {
     this.tab = tab;
@@ -244,7 +261,7 @@ const home = {
       $('tab-' + x).setAttribute('aria-pressed', x === tab);
       $('pane-' + x).hidden = x !== tab;
     }
-    $('home-title').textContent = $('home').querySelector('.mini').textContent = t({ favs: 'favorites', near: 'nearby', follow: 'follow' }[tab]);
+    $('home-title').textContent = $('home').querySelector('.mini').textContent = t({ favs: 'favorites', near: demo ? 'demoStops' : 'nearby', follow: 'follow' }[tab]);
     follow.draw();
   },
   async refresh() {
@@ -309,6 +326,10 @@ const home = {
   },
   locate() {
     $('ask-location').hidden = true;
+    if (demo) { // the few stops there are, wherever the phone is
+      api('/nearby').then(list => $('near').replaceChildren(...list.map(stationRow)), () => status($('near-status'), t('failed')));
+      return;
+    }
     if (!$('near').children.length) status($('near-status'), t('locating'));
     navigator.geolocation.getCurrentPosition(async p => {
       store.set('located', true);
@@ -576,7 +597,7 @@ const search = {
       const list = await api('/stations?q=' + encodeURIComponent(q) + at, { signal: this.query.signal });
       $('results-title').hidden = !list.length;
       $('results').replaceChildren(...list.map(stationRow));
-      status($('search-status'), list.length ? '' : t('noResults', { q }));
+      status($('search-status'), list.length ? '' : t(demo ? 'demoOnly' : 'noResults', { q }));
     } catch (e) { if (e.name !== 'AbortError') status($('search-status'), t('failed')); }
   },
 };
@@ -689,6 +710,12 @@ const station = {
     $('groups').hidden = !this.group;
     if (this.group) this.drawGroups(); else this.drawList();
     const none = this.loaded && !this.next.length;
+    if (demo && !demo.has(this.id)) {
+      $('deps').replaceChildren();
+      $('deps')._nodes = null;
+      for (const x of ['deps', 'later', 'earlier']) $(x).hidden = true;
+      return status($('deps-status'), t('demoOnly'));
+    }
     status($('deps-status'), this.failed && !this.loaded ? t('failed') : none ? t('noDepartures') : '');
     $('later').hidden = this.group || !this.loaded || this.next.length < this.later || this.later >= 100;
     $('earlier').hidden = this.group || !this.loaded || this.earlier >= 100;
@@ -914,7 +941,7 @@ const trip = {
       const a = el('a', '', time(useArr ? s.arr : s.dep, useArr ? s.arrDelay : s.depDelay ?? s.arrDelay), el('span', 'node'),
         el('span', 'to', el('span', 'dest', s.name), s.skipped || s.platform ? el('span', 'sub',
           s.skipped ? el('strong', 'bad', t('skipped')) : el('span', s.platformChanged ? 'plat changed' : 'plat', t(d.mode === 'train' ? 'platform' : 'stopPoint', { p: s.platform }))) : null));
-      a.href = '#/s/' + encodeURIComponent(s.station);
+      if (!demo || demo.has(s.station)) a.href = '#/s/' + encodeURIComponent(s.station);
       return el('li', [i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
     }]));
     $('t-alerts').replaceChildren(...d.alerts.map(alertBox));
@@ -967,7 +994,7 @@ const trip = {
     const s = d.stops[Math.max(this.from, 0)];
     const m = late(s.depDelay);
     const text = `${d.line} → ${d.to}, ${s.name}, ${clock(s.dep)}${m ? ` (${minutes(m)} min)` : ''}`;
-    await navigator.share({ text, url: `${location.origin}/${location.hash}` }).catch(() => {});
+    await navigator.share({ text, url: location.origin + location.pathname + location.hash }).catch(() => {});
   },
   tick() { this.draw(); },
 };
@@ -1001,7 +1028,7 @@ function show(back) {
   if (current) scrolls.set(current.hash, scrollY);
   $('login').hidden = true;
   for (const v of Object.keys(views)) $(v).hidden = v !== name;
-  if (kind === 'follow') home.tab = 'follow'; // from a notification
+  if (kind === 'follow' && !demo) home.tab = 'follow'; // from a notification
   current = { name, hash: location.hash };
   views[name].enter(id && decodeURIComponent(id), new URLSearchParams(query));
   scrollTo(0, back ? scrolls.get(location.hash) ?? 0 : 0);
@@ -1137,6 +1164,7 @@ const currentArgs = () => {
   return [id && decodeURIComponent(id), new URLSearchParams(query)];
 };
 $('logout').addEventListener('click', async () => {
+  if (demo) return location.assign('/auth/login');
   await push.disable().catch(() => {});
   const res = await fetch('/auth/logout', { method: 'POST' }).catch(() => null);
   if (!res?.ok) return;
@@ -1151,7 +1179,7 @@ function applyLang() {
   $('q').placeholder = t('search');
   $('q').setAttribute('aria-label', t('search'));
   if (account) {
-    $('account').textContent = t('signedAs', { n: account.name });
+    $('account').textContent = demo ? t('demoNote') : t('signedAs', { n: account.name });
     const v = account.feed?.timetable;
     $('version').textContent = v ? t('version', { v: `${v.slice(6)}.${v.slice(4, 6)}.${v.slice(0, 4)}` }) : '';
   }
@@ -1179,8 +1207,16 @@ document.addEventListener('visibilitychange', () => {
 });
 addEventListener('online', () => { if (current) views[current.name].refresh(); });
 
+if (demo) {
+  document.documentElement.classList.add('demo');
+  $('demo-note').hidden = false;
+  $('tab-near').lastElementChild.dataset.t = 'demoStops';
+  $('logout').dataset.t = 'signIn';
+  $('logout').classList.remove('danger');
+  if (store.get('tab') === 'follow') home.tab = 'favs';
+}
 applyLang();
-$('install').hidden = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+$('install').hidden = !!demo || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 if (new URLSearchParams(location.search).has('login')) {
   showLogin();
   history.replaceState(null, '', '/');

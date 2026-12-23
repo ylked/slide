@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"log"
 	"mime"
+	"net"
 	"net/http"
 	"path"
 	"sort"
@@ -98,7 +99,11 @@ func (a *App) withFeed(h feedHandler) http.HandlerFunc {
 func (a *App) routes() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		if err := a.db.Ping(r.Context()); err != nil {
+		// Only the container's own check looks at the database. Others get its last result.
+		if host, _, _ := net.SplitHostPort(r.RemoteAddr); net.ParseIP(host).IsLoopback() {
+			a.dbDown.Store(a.db.Ping(r.Context()) != nil)
+		}
+		if a.dbDown.Load() {
 			http.Error(w, "database unavailable", 503)
 			return
 		}
@@ -111,6 +116,8 @@ func (a *App) routes() http.Handler {
 		u := userOf(r)
 		writeJSON(w, map[string]any{"name": u.Name, "email": u.Email, "feed": a.info()})
 	}))
+	m.HandleFunc("GET /api/demo", a.getDemo)
+	m.HandleFunc("GET /api/demo/{id}", a.getDemo)
 	m.HandleFunc("GET /api/stations", a.withFeed(func(w http.ResponseWriter, r *http.Request, f *Feed) {
 		lat, lon := coords(r)
 		q := r.URL.Query().Get("q")
@@ -211,10 +218,18 @@ func (a *App) getStation(w http.ResponseWriter, r *http.Request, f *Feed) {
 	if !ok {
 		return
 	}
-	rows, err := a.db.Query(r.Context(), `SELECT route, headsign, sum(n)::bigint FROM `+f.Schema+`.lines WHERE station=$1 GROUP BY 1,2 ORDER BY 3 DESC`, i)
+	v, err := a.stationInfo(r.Context(), f, i)
 	if err != nil {
 		serverError(w, r, err)
 		return
+	}
+	writeJSON(w, v)
+}
+
+func (a *App) stationInfo(ctx context.Context, f *Feed, i int32) (map[string]any, error) {
+	rows, err := a.db.Query(ctx, `SELECT route, headsign, sum(n)::bigint FROM `+f.Schema+`.lines WHERE station=$1 GROUP BY 1,2 ORDER BY 3 DESC`, i)
+	if err != nil {
+		return nil, err
 	}
 	by := map[[2]string]*lineJSON{}
 	var route int32
@@ -237,8 +252,7 @@ func (a *App) getStation(w http.ResponseWriter, r *http.Request, f *Feed) {
 		l.Heads = append(l.Heads, head)
 		return nil
 	}); err != nil {
-		serverError(w, r, err)
-		return
+		return nil, err
 	}
 	lines := make([]*lineJSON, 0, len(by))
 	for _, l := range by {
@@ -251,7 +265,7 @@ func (a *App) getStation(w http.ResponseWriter, r *http.Request, f *Feed) {
 		return lines[x].Line < lines[y].Line
 	})
 	s := &f.Stations[i]
-	writeJSON(w, map[string]any{"id": s.ID, "name": s.Name, "modes": s.Modes, "lines": lines, "lat": s.Lat, "lon": s.Lon})
+	return map[string]any{"id": s.ID, "name": s.Name, "modes": s.Modes, "lines": lines, "lat": s.Lat, "lon": s.Lon}, nil
 }
 
 func (a *App) getDepartures(w http.ResponseWriter, r *http.Request, f *Feed) {
@@ -272,27 +286,43 @@ func (a *App) getDepartures(w http.ResponseWriter, r *http.Request, f *Feed) {
 	if err != nil || limit < 1 || limit > 100 {
 		limit = 30
 	}
-	var deps []Departure
-	if q.Get("dir") == "earlier" {
-		deps, err = a.earlier(r.Context(), f, i, at, flt, limit)
-	} else {
-		deps, err = a.later(r.Context(), f, i, at, flt, limit)
-	}
+	b, err := a.board(r.Context(), f, i, at, flt, limit, q.Get("dir") == "earlier")
 	if err != nil {
 		serverError(w, r, err)
 		return
 	}
+	writeJSON(w, b)
+}
+
+type boardJSON struct {
+	Name       string      `json:"name"`
+	Now        int64       `json:"now"`
+	At         int64       `json:"at"`
+	Departures []Departure `json:"departures"`
+	Alerts     []Alert     `json:"alerts"`
+	Feed       feedInfo    `json:"feed"`
+}
+
+func (a *App) board(ctx context.Context, f *Feed, i int32, at int64, flt filter, limit int, earlier bool) (*boardJSON, error) {
+	find := a.later
+	if earlier {
+		find = a.earlier
+	}
+	now := time.Now().Unix()
+	deps, err := find(ctx, f, i, at, flt, limit)
+	if err != nil {
+		return nil, err
+	}
 	if deps == nil {
 		deps = []Departure{}
 	}
-	if q.Get("dir") != "earlier" {
+	if !earlier {
 		ptrs := make([]*Departure, len(deps))
 		for i := range deps {
 			ptrs[i] = &deps[i]
 		}
-		if err = a.locate(r.Context(), f, ptrs); err != nil {
-			serverError(w, r, err)
-			return
+		if err = a.locate(ctx, f, ptrs); err != nil {
+			return nil, err
 		}
 	}
 	routes := map[string]bool{}
@@ -302,8 +332,7 @@ func (a *App) getDepartures(w http.ResponseWriter, r *http.Request, f *Feed) {
 		d.Alert = noted[d.key]
 		routes[baseID(f.Routes[d.route].ID)] = true
 	}
-	writeJSON(w, map[string]any{"name": f.Stations[i].Name, "now": now, "at": at, "departures": deps,
-		"alerts": a.alerts.match(max(at, now), map[string]bool{f.Stations[i].ID: true}, routes), "feed": a.info()})
+	return &boardJSON{f.Stations[i].Name, now, at, deps, a.alerts.match(max(at, now), map[string]bool{f.Stations[i].ID: true}, routes), a.info()}, nil
 }
 
 type favorite struct {
@@ -467,7 +496,7 @@ func static() http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Path
-		if name == "/" {
+		if name == "/" || name == "/demo" {
 			name = "/index.html"
 		}
 		f := files[name]

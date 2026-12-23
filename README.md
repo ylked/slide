@@ -44,6 +44,13 @@ The home screen icon is drawn in `tools/touchicon.svg` and exported to `web/icon
 and `192.png`. Keep its background one flat colour and its shapes solid: iOS 26 needs that to tell them apart for its
 clear and tinted looks. iOS only reads the icon when the app is added to the home screen.
 
+## Demo
+
+`/demo` shows live departures from a few stops (`demoStops` in `demo.go`) without signing in. The server prepares them
+every 30 seconds whether or not anyone is watching, and visitors only get those bytes from memory, so they add no
+database or API work. Nothing else is open without a session, and made-up session cookies are refused before reaching
+the database. `robots.txt` asks crawlers to leave the API and the sign-in alone.
+
 ## Following and notifications
 
 Users can follow a trip (once, or on chosen weekdays) and a line. The server checks followed trips after every

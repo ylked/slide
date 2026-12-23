@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/jackc/pgx/v5"
 	"golang.org/x/oauth2"
 )
 
@@ -27,6 +28,9 @@ type Auth struct {
 	mu       sync.Mutex
 	conf     *oauth2.Config
 	verifier *oidc.IDTokenVerifier
+	failed   error
+	retry    time.Time
+	known    sync.Map // hashes of the sessions in the database, so that made-up ones cost nothing
 }
 
 type User struct {
@@ -47,6 +51,9 @@ func (a *Auth) setup(ctx context.Context) (*oauth2.Config, *oidc.IDTokenVerifier
 	if a.conf != nil {
 		return a.conf, a.verifier, nil
 	}
+	if time.Now().Before(a.retry) { // do not pester a provider that is down
+		return nil, nil, a.failed
+	}
 	c := a.app.cfg
 	if c.Issuer == "" || c.ClientID == "" || c.ClientSecret == "" {
 		return nil, nil, errors.New("OIDC_ISSUER, OIDC_CLIENT_ID and OIDC_CLIENT_SECRET are not set")
@@ -54,6 +61,7 @@ func (a *Auth) setup(ctx context.Context) (*oauth2.Config, *oidc.IDTokenVerifier
 	// The provider keeps this context to refresh signing keys later on.
 	p, err := oidc.NewProvider(oidc.ClientContext(context.WithoutCancel(ctx), &http.Client{Timeout: 10 * time.Second}), c.Issuer)
 	if err != nil {
+		a.failed, a.retry = err, time.Now().Add(5*time.Second)
 		return nil, nil, err
 	}
 	a.conf = &oauth2.Config{ClientID: c.ClientID, ClientSecret: c.ClientSecret, Endpoint: p.Endpoint(),
@@ -176,11 +184,32 @@ func (a *Auth) createSession(ctx context.Context, uid int64, token string) error
 		return err
 	}
 	_, err := a.app.db.Exec(ctx, `INSERT INTO sessions (token, user_id, expires_at) VALUES ($1,$2,$3)`, tokenHash(token), uid, time.Now().Add(sessionLife))
+	if err == nil {
+		a.known.Store(string(tokenHash(token)), true)
+	}
 	return err
 }
 
+func (a *Auth) loadSessions(ctx context.Context) error {
+	rows, err := a.app.db.Query(ctx, `SELECT token FROM sessions WHERE expires_at > now()`)
+	if err != nil {
+		return err
+	}
+	var h []byte
+	_, err = pgx.ForEachRow(rows, []any{&h}, func() error { a.known.Store(string(h), true); return nil })
+	return err
+}
+
+func (a *Auth) isKnown(token string) bool { _, ok := a.known.Load(string(tokenHash(token))); return ok }
+
 func (a *Auth) logout(w http.ResponseWriter, r *http.Request) {
-	a.app.db.Exec(r.Context(), `DELETE FROM sessions WHERE token=$1`, tokenHash(a.read(r, "session")))
+	if token := a.read(r, "session"); a.isKnown(token) {
+		if _, err := a.app.db.Exec(r.Context(), `DELETE FROM sessions WHERE token=$1`, tokenHash(token)); err != nil {
+			serverError(w, r, err)
+			return
+		}
+		a.known.Delete(string(tokenHash(token)))
+	}
 	http.SetCookie(w, a.cookie("session", "", -time.Second))
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -194,7 +223,7 @@ func (a *Auth) require(next http.HandlerFunc) http.HandlerFunc {
 		token := a.read(r, "session")
 		var u User
 		var seen time.Time
-		if token == "" {
+		if !a.isKnown(token) {
 			writeError(w, http.StatusUnauthorized, "login required")
 			return
 		}
@@ -202,6 +231,7 @@ func (a *Auth) require(next http.HandlerFunc) http.HandlerFunc {
 		err := a.app.db.QueryRow(r.Context(), `SELECT u.id, u.name, u.email, s.seen_at FROM sessions s JOIN users u ON u.id=s.user_id
 			WHERE s.token=$1 AND s.expires_at > now()`, h).Scan(&u.ID, &u.Name, &u.Email, &seen)
 		if isNoRows(err) {
+			a.known.Delete(string(h))
 			writeError(w, http.StatusUnauthorized, "login required")
 			return
 		} else if err != nil {
