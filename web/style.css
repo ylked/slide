@@ -329,6 +329,9 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 .day-chip[aria-pressed=true] { background: light-dark(#2f45d8, #4a5cf0); color: #fff; }
 #sheet .field select { max-width: 62%; min-width: 0; text-overflow: ellipsis; }
 #sheet .hint { padding: .1rem 0 .8rem; }
+.eta { display: grid; justify-items: end; gap: .3rem; font-variant-numeric: tabular-nums; }
+.eta strong { font-size: 1.15rem; line-height: 1; }
+.eta:has(.live) strong { padding-right: 1.05rem; }
 .ahead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; padding: 0 1rem; font-size: .95rem; font-variant-numeric: tabular-nums; }
 .ahead + .progress { margin-bottom: .6rem; }
 .missed { padding: .3rem 1rem 0; font-size: .92rem; color: var(--quiet); }

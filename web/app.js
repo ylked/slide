@@ -433,6 +433,12 @@ const follow = {
     const row = departureRow({ ...d, to: a.name, sched: a.sched, est: a.est, delay: a.delay, platform: a.platform, platformChanged: a.platformChanged,
       status: off ? d.status : a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live', vehicle: null }, f.ended ? 'clock' : 'live', '');
     row.querySelector('.to').prepend(el('span', 'fav-line', t(f.ended ? 'arrivedAt' : a.terminus ? 'terminus' : 'arrivingAt')));
+    const big = row.querySelector('.big');
+    if (!big.matches('.clock, .struck')) { // from an hour on, it is the time of arrival already
+      const eta = el('span', 'eta');
+      big.replaceWith(eta);
+      eta.append(big, el('strong', late(a.delay) > 0 ? 'bad' : '', clock(a.est)));
+    }
     li.append(row);
     if (f.ended) { row.classList.add('past'); return; }
     const ahead = (f.stops ?? []).filter(s => s.est > now());
