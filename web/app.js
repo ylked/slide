@@ -821,7 +821,7 @@ const trip = {
       $('t-line').replaceChildren();
       $('marker').hidden = true;
       $('t-now').hidden = true;
-      $('trip').style.removeProperty('--tint');
+      document.documentElement.style.removeProperty('--tint');
       $('t-sub').textContent = '';
       $('t-stops').replaceChildren();
       $('t-stops')._nodes = null;
@@ -850,7 +850,7 @@ const trip = {
     if (!d) return;
     $('t-title').textContent = $('trip').querySelector('.mini').textContent = d.to;
     $('t-line').replaceChildren(badge(d.line, d.mode, d.look));
-    $('trip').style.setProperty('--tint', d.look.bg ?? (d.look.logo && !/^(s|r)(-|$)/.test(d.look.logo) ? '#eb0000' : 'var(--accent)'));
+    document.documentElement.style.setProperty('--tint', d.look.bg ?? (d.look.logo && !/^(s|r)(-|$)/.test(d.look.logo) ? '#eb0000' : 'var(--accent)'));
     $('t-sub').textContent = [d.operator, d.mode === 'train' && d.number, d.added && t('added')].filter(Boolean).join(' · ');
     const last = d.stops.length - 1;
     const time = (s, delay) => {

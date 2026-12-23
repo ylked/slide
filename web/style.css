@@ -2,7 +2,7 @@
 @property --sky2 { syntax: "<color>"; inherits: true; initial-value: #1458b8; }
 @property --sky3 { syntax: "<color>"; inherits: true; initial-value: #2470be; }
 :root {
-  color-scheme: light dark;
+  color-scheme: dark; /* see html */
   transition: --sky1 .7s, --sky2 .7s, --sky3 .7s;
   --page: light-dark(#eef0f6, #07080f);
   --card: light-dark(#fff, #14161f);
@@ -26,8 +26,12 @@
 }
 * { box-sizing: border-box; margin: 0; }
 [hidden] { display: none !important; }
-html { background: var(--page); color: var(--ink); }
-body { min-height: 100dvh; -webkit-tap-highlight-color: transparent; }
+/* In installed apps, iOS 26 lays a haze over the status bar that follows the root element: its background and its
+   color scheme. The top of every page is dark, so the root is too, and the light theme starts at the body.
+   Every light-dark() variable is resolved where it is used, so nothing else needs to know. */
+html { background: var(--sky1); }
+html:has(#trip:not([hidden])) { background: color-mix(in srgb, var(--tint, var(--sky1)) 30%, #0b0d1c); }
+body { color-scheme: light dark; color: var(--ink); min-height: 100dvh; -webkit-tap-highlight-color: transparent; }
 button, input, select { font: inherit; color: inherit; }
 button { border: 0; background: none; cursor: pointer; touch-action: manipulation; }
 a { color: inherit; text-decoration: none; }
@@ -37,7 +41,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 .top :focus-visible, .hero :focus-visible { outline-color: #fff; }
 
 /* The sky scrolls away with the page and melts into it */
-.view { position: relative; min-height: 100dvh; isolation: isolate; }
+.view { background: var(--page); position: relative; min-height: 100dvh; isolation: isolate; }
 .view > main { max-width: 42rem; margin: auto; padding: 0 var(--side) calc(7.4rem + var(--dock-gap)); }
 #station > main { padding-bottom: calc(10.4rem + var(--dock-gap)); }
 .sky {
@@ -48,8 +52,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; 
 #trip .sky { background: radial-gradient(90% 70% at 90% 60%, color-mix(in srgb, var(--tint, var(--sky2)) 58%, #10121f), transparent), linear-gradient(color-mix(in srgb, var(--tint, var(--sky1)) 30%, #0b0d1c), color-mix(in srgb, var(--tint, var(--sky2)) 48%, #10121f)); }
 
 .top { position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: .6rem; padding: calc(.5rem + var(--safe-top)) var(--side) .5rem; color: #fff; }
-/* iOS 26 tints the status bar with the background color of a sticky bar at the top, or else with that of the
-   page, which is light. So the bar itself must always be opaque: no pseudo-element, opacity or blur. */
+/* Always opaque, so nothing shows through under the status bar */
 .top { --bar: var(--sky1); background-color: var(--bar); }
 #trip .top { --bar: color-mix(in srgb, var(--tint, var(--sky1)) 30%, #0b0d1c); }
 .top::after { content: ""; position: absolute; inset: 100% 0 auto; height: .9rem; pointer-events: none; background: linear-gradient(var(--bar), transparent); }
