@@ -1063,6 +1063,24 @@ function showLogin() {
   $('login').hidden = false;
   const code = new URLSearchParams(location.search).get('login');
   status($('login-error'), code ? t('login_' + (['expired', 'denied', 'unavailable'].includes(code) ? code : 'failed')) : '');
+  drawPreview();
+}
+
+/** A few real departures on the welcome page, from the same bundle as the demo. */
+const PREVIEW = '8591988';
+let sample = null;
+async function drawPreview() {
+  sample ??= makeDemo(store);
+  try {
+    const [{ name }, { departures }] = await Promise.all([sample.answer('/stations/' + PREVIEW), sample.answer(`/stations/${PREVIEW}/departures?limit=3`)]);
+    $('preview-name').textContent = name;
+    patch($('preview-list'), departures.map(d => [d.id, () => {
+      const row = departureRow(d, 'live', name);
+      row.href = '/demo' + row.hash;
+      return el('li', '', row);
+    }]));
+    $('preview').hidden = !departures.length;
+  } catch { $('preview').hidden = true; }
 }
 
 // --- events -----------------------------------------------------------------
@@ -1192,6 +1210,7 @@ function applyLang() {
 // Refresh every 15 s and count down in between, only while visible.
 let beat = 0;
 setInterval(() => {
+  if (!document.hidden && !$('login').hidden) drawPreview();
   if (document.hidden || !current) return;
   const v = views[current.name];
   if (++beat % 3 === 0) v.refresh(); else v.tick();

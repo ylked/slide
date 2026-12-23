@@ -21,12 +21,25 @@
 </head>
 <body>
 <main id="login" class="login" hidden>
-  <img src="/icons/icon.svg" alt="" width="92" height="92">
-  <h1>Slide</h1>
-  <p data-t="tagline"></p>
-  <p id="login-error" class="notice" role="alert" hidden></p>
-  <a class="primary" href="/auth/login" data-t="signIn"></a>
-  <a class="try" href="/demo" data-t="tryDemo"></a>
+  <div class="intro">
+    <img src="/icons/icon.svg" alt="" width="84" height="84">
+    <h1>Slide</h1>
+    <p class="lead" data-t="tagline"></p>
+    <p data-t="welcome"></p>
+    <p id="login-error" class="notice" role="alert" hidden></p>
+    <a class="primary" href="/auth/login" data-t="signIn"></a>
+    <a class="try" href="/demo" data-t="tryDemo"></a>
+    <p class="small" data-t="whoFor"></p>
+  </div>
+  <section id="preview" hidden><h2><span data-t="rightNow"></span> <span id="preview-name"></span></h2><ol id="preview-list" class="card deps"></ol></section>
+  <ul class="features">
+    <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11a8 8 0 0 1 8 8M5 4.5A14.5 14.5 0 0 1 19.5 19"/><circle cx="5.500" cy="18.500" r="1.800"/></svg><div><h2 data-t="wLive"></h2><p data-t="wLiveText"></p></div></li>
+    <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.600-5.900L4 8.500M4 4v4.500h4.500M12 7.500V12l3 2"/></svg><div><h2 data-t="wLate"></h2><p data-t="wLateText"></p></div></li>
+    <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4"/></svg><div><h2 data-t="wFollow"></h2><p data-t="wFollowText"></p></div></li>
+    <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.800 20h18.400zM12 10v4.500m0 2.500v.1"/></svg><div><h2 data-t="wLines"></h2><p data-t="wLinesText"></p></div></li>
+    <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg><div><h2 data-t="wYours"></h2><p data-t="wYoursText"></p></div></li>
+  </ul>
+  <footer><a href="https://github.com/ylked/slide" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.500 7-5 5 5 5m7-10 5 5-5 5"/></svg><span data-t="sourceCode"></span></a><p><span data-t="source"></span> <a href="https://opentransportdata.swiss" target="_blank" rel="noopener">opentransportdata.swiss</a></p></footer>
 </main>
 
 <div id="home" class="view" hidden>
