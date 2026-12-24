@@ -207,13 +207,19 @@ function toast(text, action) {
 
 function status(node, text) { node.textContent = text ?? ''; node.hidden = !text; }
 
-function stationRow(s) {
+function stationRow(s, place) {
   const meters = s.dist == null ? '' : s.dist < 1000 ? `${Math.round(s.dist / 10) * 10} m` : `${(s.dist / 1000).toFixed(1)} km`;
+  const far = meters ? el('span', 'dist', el('strong', '', meters), s.dist < 3000 ? t('walk', { n: Math.max(1, Math.round(s.dist * 1.3 / 80)) }) : '') : null;
   const a = el('a', 'stop', el('span', 'pictos', ...s.modes.slice(0, 2).map(picto)), el('span', 'dest', s.name),
-    meters ? el('span', 'dist', el('strong', '', meters), s.dist < 3000 ? t('walk', { n: Math.max(1, Math.round(s.dist * 1.3 / 80)) }) : '') : null,
+    place === true ? null : far,
     s.lines?.length ? el('span', 'serves', ...s.lines.map(l => badge(l.line, l.mode, l.look))) : null);
   a.href = '#/s/' + encodeURIComponent(s.id);
-  return el('li', '', a);
+  if (place !== true) return el('li', '', a);
+  // Nearby, the distance opens the map with the way there.
+  const b = el('button', 'where', icon(PATHS.map), far);
+  b.setAttribute('aria-label', [t('whereIs', { s: s.name }), meters].join(' '));
+  b.dataset.map = JSON.stringify(maps.stop(s));
+  return el('li', 'placed', a, b);
 }
 
 function alertBox(x) {
@@ -257,6 +263,7 @@ function setSky(s) {
 const weekdayIndex = s => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'Europe/Zurich' }).format(s * 1000));
 const TABS = ['favs', 'near', 'plan', 'follow'];
 const PATHS = {
+  map: '<path d="m3.500 6.500 5.500-2 6 2 5.500-2v13l-5.500 2-6-2-5.500 2zM9 4.500v13m6-11v13"/>',
   route: '<circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/>',
   warn: '<path d="M12 4 2.800 19.500h18.400zM12 10v4.500m0 2.300v.200"/>',
   stay: '<path d="M5 12h13m0 0-5-5m5 5-5 5"/>',
@@ -359,7 +366,9 @@ const home = {
       this.posAt = Date.now();
       try {
         const list = await api(`/nearby?lat=${p.coords.latitude.toFixed(5)}&lon=${p.coords.longitude.toFixed(5)}`);
-        $('near').replaceChildren(...list.map(stationRow));
+        this.stops = list;
+        $('near').replaceChildren(...list.map(s => stationRow(s, true)));
+        $('near-map').hidden = !list.length;
         status($('near-status'), list.length ? '' : t('noNearby'));
       } catch { status($('near-status'), t('failed')); }
       $('locate').hidden = false;
@@ -653,6 +662,13 @@ const maps = {
       if (i === rides.length - 1) pins.push({ lat: part.at(-1).lat, lon: part.at(-1).lon, text: `${clock(l.to.est)} ${nearName(l.to.name)}`, cls: 'end' });
     });
     return { title: j.to.name, sub: rides.length > 1 ? t('tapChange') : '', lines, pins };
+  },
+  stop: s => ({ title: s.name, from: 'me', to: 's:' + s.id, toText: nearName(s.name), go: s.id, pins: [{ lat: s.lat, lon: s.lon, text: nearName(s.name), cls: 'end' }] }),
+  /** All stops around, the closest first. */
+  around(list, pos) {
+    const back = () => this.open(this.around(list, pos));
+    return { title: t('nearby'), sub: t('tapStation'), list: true, here: pos && { lat: pos.latitude, lon: pos.longitude },
+      pins: list.map(s => ({ lat: s.lat, lon: s.lon, name: s.name, text: s.name.split(', ').slice(1).join(', ') || s.name, tap: () => this.open({ ...this.stop(s), back }) })) };
   },
   /** The platforms of a stop, and the way to each. */
   async station(info) {
@@ -1804,6 +1820,7 @@ document.addEventListener('click', e => {
   if (b) maps.open(JSON.parse(b.dataset.map));
 });
 $('walk').addEventListener('click', e => { if (!demo && station.info) { e.preventDefault(); maps.open(maps.station(station.info)); } });
+$('near-map').addEventListener('click', () => maps.open(maps.around(home.stops, home.pos)));
 $('t-map').addEventListener('click', () => { if (trip.data) maps.open(maps.trip(trip.data, trip.from)); });
 $('j-map').addEventListener('click', () => { const j = journey.get(journey.chain); if (j?.rides.length) maps.open(maps.journey(j)); });
 $('j-legs').addEventListener('click', e => {

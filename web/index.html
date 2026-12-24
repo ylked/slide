@@ -88,6 +88,7 @@
     <section id="pane-near" hidden>
       <div id="ask-location" class="empty"><p data-t="whyLocation"></p><button class="primary" data-t="useLocation"></button></div>
       <p id="near-status" class="hint" role="status" hidden></p>
+      <button id="near-map" class="pillbtn" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3.500 6.500 5.500-2 6 2 5.500-2v13l-5.500 2-6-2-5.500 2zM9 4.500v13m6-11v13"/></svg><span data-t="allOnMap"></span></button>
       <ul id="near" class="card stations"></ul>
       <button id="locate" class="more" data-t="refresh" hidden></button>
     </section>
@@ -180,7 +181,7 @@
     <button id="map-close" type="button" class="round flat" data-label="close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button></header>
   <div class="map-wrap"><div id="map-box"></div>
   <button id="map-me" type="button" class="round" data-label="myPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4 4 10.600l7 2.400 2.400 7z"/></svg></button></div>
-  <footer><ol id="map-steps"></ol><a id="map-out" target="_blank" rel="noopener" data-t="openMaps" hidden></a></footer>
+  <footer><ol id="map-steps"></ol><a id="map-go" data-t="departures" hidden></a><a id="map-out" target="_blank" rel="noopener" data-t="openMaps" hidden></a></footer>
 </dialog>
 
 <dialog id="picker" closedby="any" aria-labelledby="picker-title">

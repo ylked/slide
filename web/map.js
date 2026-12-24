@@ -53,14 +53,18 @@ function pin({ lat, lon, text, cls = '', tap }) {
   pins.push({ e, lat, lon, first: /start|end/.test(cls), marker: new L.Marker({ element: e, anchor: cls === 'small' ? 'center' : 'bottom', offset: cls === 'small' ? [0, 0] : [0, 7] }).setLngLat([lon, lat]).addTo(map) });
   grow(lat, lon);
 }
-/** Pins that would cover each other wait until the map is closer. */
+/** A name goes above its dot, else below it, else it waits until the map is closer. It never covers another dot or name. */
 function tidy() {
-  const shown = [];
-  for (const p of [...pins].sort((a, b) => b.first - a.first)) {
-    const { x, y } = map.project([p.lon, p.lat]), w = p.w ??= p.e.offsetWidth, h = p.h ??= p.e.offsetHeight;
-    const hit = shown.some(o => Math.abs(o.x - x) < (o.w + w) / 2 + 2 && Math.abs(o.y - y) < (o.h + h) / 2 + 2);
-    p.e.classList.toggle('waiting', hit && !p.first);
-    if (!hit || p.first) shown.push({ x, y, w, h });
+  const at = pins.map(p => ({ p, ...map.project([p.lon, p.lat]) })), taken = at.map(({ p, x, y }) => ({ p, x, y, w: 14, h: 14 }));
+  if (me && dot) taken.push({ ...map.project([me.lon, me.lat]), w: 22, h: 22 });
+  for (const { p, x, y } of at.sort((a, b) => b.p.first - a.p.first)) {
+    const small = p.e.classList.contains('small'), w = p.w ??= p.e.offsetWidth, h = p.h ??= p.e.firstChild.offsetHeight;
+    const places = small ? [0] : [-9 - h / 2, 9 + h / 2];
+    const free = places.findIndex(d => !taken.some(o => o.p !== p && !(small && o.w === 14) && Math.abs(o.x - x) < (o.w + w) / 2 + 2 && Math.abs(o.y - y - d) < (o.h + h) / 2 + 1));
+    const shown = free >= 0 || p.first;
+    p.e.classList.toggle('waiting', !shown);
+    p.e.classList.toggle('under', free === 1);
+    if (shown) taken.push({ x, y: y + places[Math.max(0, free)], w, h });
   }
 }
 function clear() {
@@ -85,6 +89,8 @@ function heading() {
   $('map-back').hidden = !view.back;
   $('map-steps').replaceChildren();
   $('map-out').hidden = true;
+  $('map-go').hidden = !view.go;
+  if (view.go) $('map-go').href = '#/s/' + encodeURIComponent(view.go);
 }
 
 function position(p) {
@@ -122,6 +128,7 @@ async function walk(v) {
   if (view !== v) return;
   const a = [r.from.lat, r.from.lon], b = [r.to.lat, r.to.lon], near = new L.LngLat(a[1], a[0]).distanceTo(new L.LngLat(b[1], b[0])) < 6;
   const known = r.points?.length > 1;
+  clear();
   if (!near) line(known ? r.points : [a, b], BLUE, !known);
   if (!near && v.from !== 'me') pin({ lat: a[0], lon: a[1], text: v.fromText, cls: 'start' });
   pin({ lat: b[0], lon: b[1], text: v.toText, cls: 'end' });
@@ -140,16 +147,17 @@ export async function open(what, tools) {
   if (!$('map').open) $('map').showModal();
   $('map').classList.toggle('bare', !view.to && !view.list);
   if (!map) $('map-sub').textContent = t('loading');
-  try { await load(view.pins?.[0] ?? me); } catch (e) { console.warn(e); $('map-sub').textContent = t('mapFailed'); return; }
+  try { await load(view.here ?? view.pins?.[0] ?? me); } catch (e) { console.warn(e); $('map-sub').textContent = t('mapFailed'); return; }
   if (view !== turn) return;
   $('map-sub').textContent = view.sub ?? '';
   clear();
+  if (view.here) { if (watching == null) me = view.here; grow(view.here.lat, view.here.lon); }
   if (me) position({ coords: { latitude: me.lat, longitude: me.lon } });
   if (tools.located && navigator.geolocation) watch().catch(() => {});
   for (const x of view.lines ?? []) line(x.points, x.color, x.dashed);
   for (const p of view.pins ?? []) pin(p);
   // At a large station, a list finds a platform faster than the map.
-  if (view.list) $('map-steps').replaceChildren(...view.pins.map(p => { const li = document.createElement('li'), b = document.createElement('button'); b.textContent = p.text; b.addEventListener('click', p.tap); li.append(b); return li; }));
+  if (view.list) $('map-steps').replaceChildren(...view.pins.map(p => { const li = document.createElement('li'), b = document.createElement('button'); b.textContent = p.name ?? p.text; b.addEventListener('click', p.tap); li.append(b); return li; }));
   $('map-steps').classList.toggle('choice', !!view.list);
   fit();
   if (view.to) await walk(view);
@@ -157,6 +165,7 @@ export async function open(what, tools) {
 
 addEventListener('resize', () => { if (map && view) { map.resize(); fit(); } });
 $('map-close').addEventListener('click', () => $('map').close());
+$('map-go').addEventListener('click', () => $('map').close());
 $('map-back').addEventListener('click', () => view.back());
 $('map').addEventListener('close', () => { view = null; unwatch(); });
 $('map-me').addEventListener('click', async () => {

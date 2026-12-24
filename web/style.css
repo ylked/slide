@@ -148,6 +148,12 @@ li:first-child > .dep:first-child .big svg, .times3 a:first-child .big svg { ani
 .then time { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; background: var(--lift); border-radius: .5rem; padding: .12rem .45rem; }
 
 .stop { grid-template-columns: auto 1fr auto; row-gap: .5rem; min-height: 4rem; }
+#near-map { margin: 0 0 .8rem; }
+.placed { display: grid; grid-template-columns: 1fr auto; }
+.placed .stop { grid-template-columns: auto 1fr; padding-right: .3rem; }
+.where { display: flex; align-items: center; gap: .5rem; padding: .8rem 1rem .8rem .6rem; color: var(--accent); }
+.where svg { width: 1.3rem; flex: none; }
+.where:active { background: var(--lift); }
 .dist { text-align: right; color: var(--quiet); font-size: .8rem; font-variant-numeric: tabular-nums; }
 .dist strong { display: block; color: var(--ink); font-size: 1rem; }
 .serves { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .3rem; align-items: center; }
@@ -500,7 +506,7 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 #map footer { padding: .8rem 1rem calc(.8rem + env(safe-area-inset-bottom)); display: grid; gap: .5rem; }
 #map-steps { display: flex; flex-wrap: wrap; gap: .3rem .5rem; font-size: .92rem; font-weight: 600; }
 #map-steps li + li::before { content: "→ "; color: var(--quiet); }
-#map-out { justify-self: start; font-weight: 650; padding: .3rem 0; }
+#map-out, #map-go { justify-self: start; font-weight: 650; padding: .3rem 0; }
 #map-box .maplibregl-ctrl-bottom-left { bottom: var(--foot, 0px); }
 #map-box .maplibregl-ctrl-attrib { font-size: .7rem; }
 .pin { padding-bottom: 1rem; }
@@ -508,7 +514,10 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 .pin::after { content: ""; position: absolute; left: 50%; bottom: 0; translate: -50%; width: .85rem; height: .85rem; border-radius: 50%; background: #fff; border: .2rem solid #2f45d8; box-sizing: border-box; }
 .pin.end span, .pin.small span { background: #2f45d8; color: #fff; }
 .pin.end { z-index: 2; }
-.pin.waiting { visibility: hidden; }
+.pin { pointer-events: none; }
+.pin span, .pin::after { pointer-events: auto; }
+.pin.under span { translate: 0 calc(100% + 18px); }
+.pin.waiting span, .pin.small.waiting { visibility: hidden; }
 .pin.small { padding: 0; }
 .pin.small::after { display: none; }
 .pin.small span { padding: .4rem .5rem; min-width: 1.8rem; text-align: center; border: 2px solid #fff; }

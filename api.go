@@ -54,13 +54,15 @@ type stationJSON struct {
 	Modes []string   `json:"modes"`
 	Dist  *int       `json:"dist,omitempty"`
 	Lines []lineJSON `json:"lines"`
+	Lat   float64    `json:"lat"`
+	Lon   float64    `json:"lon"`
 }
 
 func hitsJSON(f *Feed, hits []stationHit) []stationJSON {
 	out := make([]stationJSON, 0, len(hits))
 	for _, h := range hits {
 		s := &f.Stations[h.idx]
-		j := stationJSON{ID: s.ID, Name: s.Name, Modes: s.Modes, Lines: []lineJSON{}}
+		j := stationJSON{ID: s.ID, Name: s.Name, Modes: s.Modes, Lines: []lineJSON{}, Lat: s.Lat, Lon: s.Lon}
 		for _, i := range s.lines {
 			r := &f.Routes[i]
 			j.Lines = append(j.Lines, lineJSON{Line: r.Line, Mode: r.Mode, Look: r.Look})
