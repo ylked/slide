@@ -1,4 +1,4 @@
-import { t, setLang, lang, clock, weekday, longDay, dayName, dayNames, toLocal, fromLocal } from './i18n.js';
+import { t, setLang, lang, clock, weekday, dayName, dayNames, toLocal, fromLocal } from './i18n.js';
 import { makeDemo } from './demo.js';
 
 const $ = id => document.getElementById(id);
@@ -218,15 +218,15 @@ function toast(text, action) {
 
 function status(node, text) { node.textContent = text ?? ''; node.hidden = !text; }
 
+/** A stop in a list. With "place", its distance opens the map with the way there. */
 function stationRow(s, place) {
   const meters = s.dist == null ? '' : s.dist < 1000 ? `${Math.round(s.dist / 10) * 10} m` : `${(s.dist / 1000).toFixed(1)} km`;
   const far = meters ? el('span', 'dist', el('strong', '', meters), s.dist < 3000 ? t('walk', { n: Math.max(1, Math.round(s.dist * 1.3 / 80)) }) : '') : null;
   const a = el('a', 'stop', el('span', 'pictos', ...s.modes.slice(0, 2).map(picto)), el('span', 'dest', s.name),
-    place === true ? null : far,
+    place ? null : far,
     s.lines?.length ? el('span', 'serves', ...s.lines.map(l => badge(l.line, l.mode, l.look))) : null);
   a.href = '#/s/' + encodeURIComponent(s.id);
-  if (place !== true) return el('li', '', a);
-  // Nearby, the distance opens the map with the way there.
+  if (!place) return el('li', '', a);
   const b = el('button', 'where', icon(PATHS.map), far);
   b.setAttribute('aria-label', [t('whereIs', { s: s.name }), meters].join(' '));
   b.dataset.map = JSON.stringify(maps.stop(s));
@@ -272,7 +272,8 @@ function setSky(s) {
 }
 
 const weekdayIndex = s => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'Europe/Zurich' }).format(s * 1000));
-const TABS = ['favs', 'near', 'plan', 'follow'];
+// One tab for each question: when does it leave, how do I get there, how is my trip going.
+const TABS = ['stops', 'plan', 'follow'];
 const PATHS = {
   pin: '<path d="M12 21c4.500-5 7-8.300 7-11.500a7 7 0 0 0-14 0c0 3.200 2.500 6.500 7 11.500z"/><circle cx="12" cy="9.500" r="2.300"/>',
   map: '<path d="m3.500 6.500 5.500-2 6 2 5.500-2v13l-5.500 2-6-2-5.500 2zM9 4.500v13m6-11v13"/>',
@@ -284,7 +285,7 @@ const PATHS = {
 // --- home -------------------------------------------------------------------
 
 const home = {
-  favs: store.get('favs') ?? [], editing: false, tab: store.get('tab') ?? 'favs',
+  favs: store.get('favs') ?? [], editing: false, tab: TABS.includes(store.get('tab')) ? store.get('tab') : 'stops', stops: [],
 
   enter() {
     this.show(this.tab);
@@ -299,13 +300,15 @@ const home = {
       $('tab-' + x).setAttribute('aria-pressed', x === tab);
       $('pane-' + x).hidden = x !== tab;
     }
-    $('home-title').textContent = $('home').querySelector('.mini').textContent = t({ favs: 'favorites', near: demo ? 'demoStops' : 'nearby', plan: 'plan', follow: 'follow' }[tab]);
+    $('home-title').textContent = t({ stops: 'departures', plan: 'plan', follow: 'follow' }[tab]);
+    push.draw();
     follow.draw();
     plan.draw();
   },
   async refresh() {
     follow.refresh();
     if (this.tab === 'plan') plan.refresh();
+    if (this.tab === 'stops' && store.get('located') && Date.now() - (this.askedAt ?? 0) > 60000) this.locate();
     try {
       const r = await api('/favorites?departures=1');
       this.favs = r.favorites;
@@ -318,11 +321,27 @@ const home = {
     setSky(now());
     follow.draw();
     plan.draw();
-    $('today').textContent = `${longDay(now())}, ${clock(now())}`;
+    this.drawNear();
     $('no-favs').hidden = this.favs.length > 0 || !this.loaded;
     $('edit').hidden = !this.favs.length;
     $('edit').textContent = t(this.editing ? 'done' : 'edit');
     patch($('favs'), this.favs.length || this.loaded ? this.favs.map((f, i) => [f.id, () => this.card(f, i)]) : []);
+  },
+  /** The closest stops: one line above the favorites, or the whole list while there are none. */
+  drawNear() {
+    const ask = !demo && !store.get('located'), few = this.favs.length > 0;
+    $('ask-location').hidden = !ask;
+    $('near-map').hidden = !!demo || !this.stops.length;
+    $('near').className = few ? 'around' : 'card stations';
+    $('near').hidden = !this.stops.length;
+    patch($('near'), few ? [...this.stops.slice(0, 8).map(s => ['c' + s.id, () => this.closeBy(s)]), ...(demo ? [] : [['all', () => { const a = el('a', 'close-by all', t('allStops')); a.href = '#/search'; return el('li', '', a); }]])]
+      : this.stops.slice(0, 8).map(s => ['r' + s.id, () => stationRow(s, !demo)]));
+  },
+  closeBy(s) {
+    const a = el('a', 'close-by', el('span', 'dest', s.name), s.dist == null ? null : el('span', 'quiet', s.dist < 3000 ? t('walk', { n: Math.max(1, Math.round(s.dist * 1.3 / 80)) }) : `${(s.dist / 1000).toFixed(1)} km`),
+      el('span', 'serves', ...(s.lines ?? []).slice(0, 3).map(l => badge(l.line, l.mode, l.look)), s.lines?.length > 3 ? el('span', 'quiet', '+' + (s.lines.length - 3)) : null));
+    a.href = '#/s/' + encodeURIComponent(s.id);
+    return el('li', '', a);
   },
   card(f, i) {
     const next = f.departures.filter(d => d.est >= now() - 60);
@@ -366,28 +385,19 @@ const home = {
     else await api('/favorites/order', { method: 'PUT', body: this.favs.map(x => x.id) });
   },
   locate() {
-    $('ask-location').hidden = true;
-    if (demo) { // the few stops there are, wherever the phone is
-      api('/nearby').then(list => $('near').replaceChildren(...list.map(stationRow)), () => status($('near-status'), t('failed')));
-      return;
-    }
-    if (!$('near').children.length) status($('near-status'), t('locating'));
+    this.askedAt = Date.now();
+    const show = list => { this.stops = list; status($('near-status'), list.length ? '' : t('noNearby')); this.drawNear(); if (current?.name === 'search') search.drawNear(); };
+    if (demo) return api('/nearby').then(show, () => status($('near-status'), t('failed'))); // the few stops there are, wherever the phone is
+    if (!this.stops.length) status($('near-status'), t('locating'));
     navigator.geolocation.getCurrentPosition(async p => {
       store.set('located', true);
       this.pos = p.coords;
       this.posAt = Date.now();
-      try {
-        const list = await api(`/nearby?lat=${p.coords.latitude.toFixed(5)}&lon=${p.coords.longitude.toFixed(5)}`);
-        this.stops = list;
-        $('near').replaceChildren(...list.map(s => stationRow(s, true)));
-        $('near-map').hidden = !list.length;
-        status($('near-status'), list.length ? '' : t('noNearby'));
-      } catch { status($('near-status'), t('failed')); }
-      $('locate').hidden = false;
+      try { show(await api(`/nearby?lat=${p.coords.latitude.toFixed(5)}&lon=${p.coords.longitude.toFixed(5)}`)); } catch { if (!this.stops.length) status($('near-status'), t('failed')); }
     }, e => {
-      status($('near-status'), t(e.code === 1 ? 'locationDenied' : 'locationFailed'));
-      if (e.code === 1) store.set('located', false);
-      $('locate').hidden = false;
+      if (e.code === 1) { store.set('located', false); this.stops = []; }
+      if (!this.stops.length) status($('near-status'), t(e.code === 1 ? 'locationDenied' : 'locationFailed'));
+      this.drawNear();
     }, { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
   },
   tick() { this.draw(); },
@@ -436,6 +446,8 @@ const push = {
     $('push-on').textContent = t(this.on ? 'turnOff' : 'turnOn');
     $('push-on').classList.toggle('soft', this.on);
     $('quiet-row').hidden = $('push-test').hidden = !this.on;
+    this.can = can && Notification.permission !== 'denied';
+    $('push-off').hidden = !!demo || this.on || !(follow.trips.length || follow.lines.length);
   },
 };
 
@@ -457,98 +469,38 @@ const follow = {
     if (current?.name === 'journey') journey.draw();
   },
   draw() {
-    // A journey is one thing, however many rides it has.
-    const items = [...journey.all().map(j => ({ id: j.chain, at: j.rides[Math.max(0, j.now)]?.next.est, over: j.over, make: () => journey.card(j) })),
-      ...this.trips.filter(f => !f.chain).map(f => ({ id: f.id, at: f.next?.est, over: f.ended, make: () => this.card(f) }))].sort((a, b) => !!a.over - !!b.over || (a.at ?? Infinity) - (b.at ?? Infinity));
-    patch($('coming'), items.filter(x => x.at && !x.over && x.at - now() < 5400).map(x => [x.id, x.make]));
-    patch($('trips'), items.map(x => [x.id, x.make]));
+    const items = journey.all().map(j => ({ j, at: j.rides[Math.max(0, j.now)]?.next.est })).sort((a, b) => a.j.over - b.j.over || (a.at ?? Infinity) - (b.at ?? Infinity));
+    patch($('coming'), items.filter(x => x.at && !x.j.over && x.at - now() < 5400).map(x => [x.j.chain, () => journey.card(x.j, true)]));
+    patch($('trips'), items.map(x => [x.j.chain, () => journey.card(x.j)]));
     patch($('flines'), this.lines.map(l => [l.id, () => this.line(l)]));
     $('no-trips').hidden = !this.loaded || this.trips.length > 0;
     $('no-lines').hidden = !this.loaded || this.lines.length > 0;
   },
-  card(f) {
-    const d = f.next;
-    const li = el('li', 'card fav follow');
-    const button = (key, name) => { const b = el('button', 'text', t(key)); b.dataset[name] = f.id; return b; };
-    if (!d) {
-      li.append(el('div', 'fav-name', badge(f.line, f.mode, null), el('span', 'to', el('span', 'dest', f.to), el('span', 'fav-line', f.name))),
-        el('p', 'foot', el('span', '', t('notRunning')), button('remove', 'unfollow')));
-      return li;
-    }
-    const off = d.status === 'canceled' || d.status === 'skipped';
-    // Half a minute of doubt, as predictions are not exact to the second.
-    const riding = !off && f.arrive && d.est < now() - 30;
-    if (f.ended || riding) this.ride(li, f, off);
-    else {
-      const row = departureRow(d, d.est - now() < 5400 ? 'live' : 'clock', f.name, f.station);
-      row.querySelector('.to').insertBefore(el('span', 'fav-line', f.name), row.querySelector('.sub'));
-      li.append(row);
-      if (f.arrive && !f.arrive.terminus && !off) {
-        li.append(el('p', 'arrive', el('span', '', t('arrival', { s: f.arrive.name })), el('strong', late(f.arrive.delay) > 0 ? 'bad' : '', clock(f.arrive.est))));
-      }
-    }
-    this.others(li, f, riding);
-    const days = dayNames().filter((_, i) => f.weekdays & (1 << i));
-    const when = f.ended ? t('ended') : riding ? t('heading', { s: f.to })
-      : (days.length === 7 ? t('everyDays', { d: lang === 'fr' ? 'jour' : 'day' }) : days.length ? t('everyDays', { d: days.join(', ') }) : dayName(d.sched, now())) + (f.lead ? ` · ${t('before', { n: f.lead })}` : '');
-    li.append(el('p', 'foot', el('span', '', when), f.ended ? button('remove', 'unfollow') : button(riding && f.arrive.terminus ? 'chooseStop' : 'editFollow', 'edit')));
-    return li;
-  },
-  /** On board, only what lies ahead matters: when it arrives, the next stop, how many are left. */
-  ride(li, f, off) {
+  /** On board, only what lies ahead matters: the next stop, how many are left. */
+  aboard(f) {
     const d = f.next, a = f.arrive;
-    const row = departureRow({ ...d, to: a.name, sched: a.sched, est: a.est, delay: a.delay, platform: a.platform, platformChanged: a.platformChanged,
-      status: off ? d.status : a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live', vehicle: null }, f.ended ? 'clock' : 'live', '', f.alight);
-    row.querySelector('.to').prepend(el('span', 'fav-line', t(f.ended ? 'arrivedAt' : a.terminus ? 'terminus' : 'arrivingAt')));
-    const big = row.querySelector('.big');
-    if (!big.matches('.clock, .struck')) { // from an hour on, it is the time of arrival already
-      const eta = el('span', 'eta');
-      big.replaceWith(eta);
-      eta.append(big, el('strong', late(a.delay) > 0 ? 'bad' : '', clock(a.est)));
-    }
-    li.append(row);
-    if (f.ended) { row.classList.add('past'); return; }
     const ahead = (f.stops ?? []).filter(s => s.est > now());
     const last = ahead.length <= 1;
-    const info = el('p', 'ahead', el('strong', last && !a.terminus ? 'good' : '', last ? t(a.terminus ? 'lastStop' : 'offNext') : t('towards', { s: nearName(ahead[0].name, a.name) })),
+    const info = el('span', 'ahead', el('strong', last && !a.terminus ? 'good' : '', last ? t(a.terminus ? 'lastStop' : 'offNext') : t('towards', { s: nearName(ahead[0].name, a.name) })),
       last ? a.side && el('span', '', t('side_' + a.side)) : el('span', 'quiet', t('stopsLeft', { n: ahead.length })));
     const bar = el('span', 'progress', el('i'));
     bar.firstChild.style.width = Math.round(Math.min(1, Math.max(0, (now() - d.est) / Math.max(1, a.est - d.est))) * 100) + '%';
-    li.append(info, bar);
+    return [info, bar];
   },
-  /** The runs just before and after this one to the same place, one tap away. */
-  others(li, f, riding) {
-    if (f.ended || (riding && f.next.est < now() - 900)) return;
-    const make = (o, key) => {
-      if (!o || (key === 'after' && o.est <= now())) return null;
-      const m = late(o.delay);
-      const b = el('button', key, el('span', 'way', t(key) + (o.est <= now() ? ` · ${t('hasLeft')}` : '')), badge(o.line, o.mode, o.look), el('strong', m > 0 ? 'bad' : '', clock(o.est)), el('span', 'quiet', t('arrives', { t: clock(o.arrive) })));
-      Object.assign(b.dataset, { switch: f.id, trip: o.trip, stop: o.stop });
-      b.disabled = this.switching;
-      return b;
-    };
-    const before = make(f.before, 'sooner'), after = make(f.after, 'after');
-    if (!before && !after) return;
-    if (riding && after) li.append(el('p', 'missed', t('missed')));
-    li.append(el('div', 'others', before, after));
-  },
-  async switchTo({ switch: id, trip: to, stop }) {
-    const f = this.trips.find(x => x.id === +id);
-    if (!f?.next || this.switching) return;
-    this.switching = true; // one tap, one step
-    this.draw();
+  /** Another run of the same line, or of one that goes to the same place. */
+  async switchTo(f, o) {
+    const old = f.next, move = (from, to) => api(`/follows/trips/${f.id}/switch`, { method: 'POST', body: { from: from.trip, trip: to.trip, stop: +to.stop } });
     try {
-      await api(`/follows/trips/${id}/switch`, { method: 'POST', body: { from: f.next.trip, trip: to, stop: +stop } });
-    } catch (e) { console.warn(e); }
-    this.switching = false;
-    await this.refresh();
+      await move(old, o);
+      await this.refresh();
+      toast(t('nowTaking', { l: o.line, t: clock(o.est) }), [t('undo'), () => move(o, old).then(() => this.refresh()).then(() => toast(t('undone'))).catch(() => toast(t('notSaved')))]);
+    } catch (e) { console.warn(e); toast(t('notSaved')); }
   },
   line(l) {
-    const off = el('button', 'text danger', t('remove'));
+    const off = el('button', 'text', t('remove'));
     off.dataset.unline = l.id;
-    const li = el('li', 'card fav', el('div', 'fav-name', badge(l.line, l.mode, l.look), el('span', 'to', el('span', 'dest', l.name),
-      el('strong', l.alerts.length ? 'bad' : 'good', l.alerts.length === 0 ? t('allGood') : l.alerts.length === 1 ? t('alerts1') : t('alertsN', { n: l.alerts.length }))), off));
-    if (l.alerts.length) li.append(el('div', 'alerts open', ...l.alerts.map(alertBox)));
+    const li = el('li', 'card fav', el('div', 'fav-name', badge(l.line, l.mode, l.look), el('span', 'to', el('span', 'dest', l.name), l.alerts.length ? null : el('span', 'good', t('allGood'))), off));
+    if (l.alerts.length) li.append(el('details', 'alerts', el('summary', '', l.alerts.length === 1 ? t('alerts1') : t('alertsN', { n: l.alerts.length })), ...l.alerts.map(alertBox)));
     return li;
   },
 
@@ -563,7 +515,8 @@ const follow = {
     $('sheet-trip').textContent = `${line} → ${to}`;
     const last = stops.length - 1;
     pick('f-from', stops.slice(0, last).map((s, i) => [i, `${clock(s.dep)}  ${s.name}`]), stop);
-    $('f-from').disabled = !!item;
+    $('f-board').hidden = !!item;
+    $('f-more').open = !!item?.weekdays;
     const offAt = () => pick('f-alight', [['', t('nowhere')], ...stops.map((s, i) => [s.station, `${clock(s.arr)}  ${s.name}`, i]).filter(x => x[2] > +$('f-from').value)], '');
     offAt();
     $('f-from').onchange = offAt;
@@ -577,8 +530,6 @@ const follow = {
       return b;
     }));
     this.daysText();
-    $('f-remove').hidden = !item;
-    $('f-cancel').hidden = !!item;
     $('f-save').textContent = t(item ? 'done' : 'saveFollow');
     status($('sheet-error'));
     $('sheet').showModal();
@@ -597,28 +548,17 @@ const follow = {
     // Asked first, while the tap still counts as one.
     const allowed = push.on ? null : push.enable().catch(e => console.warn(e));
     $('f-save').disabled = true;
+    let made;
     try {
       if (item) await api('/follows/trips/' + item.id, { method: 'PUT', body: options });
-      else await api('/follows/trips', { method: 'POST', body: { trip: ref, stop: +$('f-from').value, ...options } });
+      else made = await api('/follows/trips', { method: 'POST', body: { trip: ref, stop: +$('f-from').value, ...options } });
       store.set('lead', options.lead);
       await allowed;
       $('sheet').close();
       await this.refresh();
-      toast(item ? t('saved') : [t('followed'), options.lead && push.on && t('remindSet', { n: options.lead })].filter(Boolean).join(' · '), item ? null : [t('view'), () => goTo('#/follow')]);
+      toast(item ? t('saved') : [t('followed'), options.lead && push.on && t('remindSet', { n: options.lead })].filter(Boolean).join(' · '), item ? null : [t('view'), () => goTo('#/j/f' + made.id)]);
     } catch { status($('sheet-error'), t('failed')); }
     $('f-save').disabled = false;
-  },
-  async drop(id) {
-    await api('/follows/trips/' + id, { method: 'DELETE' });
-    await this.refresh();
-  },
-  async remove() {
-    try {
-      await api('/follows/trips/' + this.sheet.item.id, { method: 'DELETE' });
-      $('sheet').close();
-      await this.refresh();
-      toast(t('unfollowed'));
-    } catch { status($('sheet-error'), t('failed')); }
   },
 };
 
@@ -971,17 +911,23 @@ const plan = {
 // --- search -----------------------------------------------------------------
 
 const search = {
-  enter() { setSky(now()); this.run($('q').value); },
+  enter() { setSky(now()); if (store.get('located') || demo) home.locate(); this.run($('q').value); },
+  drawNear() {
+    $('near-box').hidden = !!$('q').value.trim() || !home.stops.length;
+    $('near-map-2').hidden = !!demo;
+    patch($('near-all'), home.stops.map(s => [s.id, () => stationRow(s, !demo)]));
+  },
   refresh() {},
   tick() {},
   async run(q) {
     this.query?.abort();
     q = q.trim();
+    this.drawNear();
     $('results-title').textContent = t(q ? 'results' : 'recent');
     if (!q) {
       const recent = store.get('recent') ?? [];
       $('results-title').hidden = !recent.length;
-      $('results').replaceChildren(...recent.map(stationRow));
+      $('results').replaceChildren(...recent.map(s => stationRow(s)));
       status($('search-status'));
       return;
     }
@@ -990,7 +936,7 @@ const search = {
       const at = home.pos ? `&lat=${home.pos.latitude.toFixed(3)}&lon=${home.pos.longitude.toFixed(3)}` : '';
       const list = await api('/stations?q=' + encodeURIComponent(q) + at, { signal: this.query.signal });
       $('results-title').hidden = !list.length;
-      $('results').replaceChildren(...list.map(stationRow));
+      $('results').replaceChildren(...list.map(s => stationRow(s)));
       status($('search-status'), list.length ? '' : t(demo ? 'demoOnly' : 'noResults', { q }));
     } catch (e) { if (e.name !== 'AbortError') status($('search-status'), t('failed')); }
   },
@@ -1015,7 +961,6 @@ const station = {
         const known = home.favs.find(f => f.station === id) ?? (store.get('recent') ?? []).find(r => r.id === id);
         this.name(known?.name ?? '');
         $('go-there').href = '#/p?' + new URLSearchParams({ to: 's:' + id });
-        $('s-modes').replaceChildren(...(known?.modes ?? []).map(picto));
         $('deps')._nodes = null;
         $('deps').replaceChildren();
         $('lines').replaceChildren();
@@ -1048,7 +993,8 @@ const station = {
     const on = !!this.followedLine();
     $('follow-line').hidden = !this.line;
     $('follow-line').setAttribute('aria-pressed', on);
-    $('follow-line').lastElementChild.textContent = t(on ? 'lineAlertsOn' : 'lineAlerts', { l: this.line });
+    $('follow-line').lastElementChild.textContent = t(on ? 'lineAlertsOn' : 'lineAlerts');
+    $('follow-line').setAttribute('aria-label', `${t('lineAlerts')}, ${this.line}`);
   },
   async toggleLine() {
     const f = this.followedLine();
@@ -1059,7 +1005,8 @@ const station = {
       else await api('/follows/lines', { method: 'POST', body: { station: this.id, line: this.line, mode: this.info?.lines.find(l => l.line === this.line)?.mode } });
       await allowed;
       await follow.refresh();
-    } catch (e) { console.warn(e); }
+      toast(t(f ? 'lineOff' : 'lineOn', { l: this.line }));
+    } catch (e) { console.warn(e); toast(t('notSaved')); }
     $('follow-line').disabled = false;
   },
   async loadInfo() {
@@ -1070,7 +1017,6 @@ const station = {
       this.info = info;
       this.drawWalk();
       this.name(info.name);
-      $('s-modes').replaceChildren(...info.modes.map(picto));
       const { lines, ...rest } = info;
       store.set('recent', [{ ...rest, lines: lines.slice(0, 8).map(({ heads, ...l }) => l) }, ...(store.get('recent') ?? []).filter(r => r.id !== id)].slice(0, 8));
       this.chips();
@@ -1099,8 +1045,7 @@ const station = {
   },
   draw() {
     setSky(this.at ?? now());
-    $('by-time').setAttribute('aria-pressed', !this.group);
-    $('by-line').setAttribute('aria-pressed', this.group);
+    $('by').textContent = t(this.group ? 'byTime' : 'byLine');
     $('deps').hidden = this.group;
     $('groups').hidden = !this.group;
     if (this.group) this.drawGroups(); else this.drawList();
@@ -1184,10 +1129,10 @@ const station = {
     $('lines').replaceChildren(chip(t('all'), !this.line, '', 'line'),
       ...lines.map(l => chip(badge(l.line, l.mode, l.look), l.line === this.line, l.line, 'line')));
     const heads = [...new Set(lines.filter(l => l.line === this.line).flatMap(l => l.heads))];
-    $('heads').hidden = !this.line || heads.length < 2;
-    $('heads').replaceChildren(chip(t('everyDirection'), !this.to, '', 'to'), ...heads.map(h => chip(h, h === this.to, h, 'to')));
+    $('heads').hidden = !this.line || !!demo && heads.length < 2;
+    $('heads').replaceChildren($('follow-line'), ...(heads.length < 2 ? [] : [chip(t('everyDirection'), !this.to, '', 'to'), ...heads.map(h => chip(h, h === this.to, h, 'to'))]));
     for (const g of [$('lines'), $('heads')]) {
-      const on = g.querySelector('[aria-pressed=true]');
+      const on = g.querySelector('[data-line][aria-pressed=true], [data-to][aria-pressed=true]');
       if (on) g.scrollLeft = on.offsetLeft - g.clientWidth / 2 + on.offsetWidth / 2;
     }
     this.drawStar();
@@ -1287,7 +1232,7 @@ const trip = {
     setSky(now());
     const s = params.get('s');
     if (ref !== this.ref) {
-      Object.assign(this, { ref, data: null, scrolled: false, placed: false });
+      Object.assign(this, { ref, data: null, all: false, placed: false });
       $('t-title').textContent = '';
       $('t-line').replaceChildren();
       $('marker').hidden = true;
@@ -1335,39 +1280,42 @@ const trip = {
     const leaves = d.stops.map((s, i) => i === last ? s.arr + (s.arrDelay ?? 0) : s.dep + (s.depDelay ?? s.arrDelay ?? 0));
     let next = leaves.findIndex(x => x > now());
     if (next < 0) next = d.stops.length;
+    // What lies behind is folded away: up to the vehicle if it is close, else up to the stop of interest.
+    const mine = this.from < 0 ? next - 1 : this.from, hide = this.all ? 0 : Math.max(0, next - 1 < mine && mine - next < 5 ? next - 1 : mine);
+    this.first = hide > 1 ? hide : 0;
+    $('t-before').hidden = !this.first;
+    $('t-before').textContent = t('stopsBefore', { n: this.first });
     patch($('t-stops'), d.stops.map((s, i) => [i, () => {
       const useArr = i === last;
       const a = el('a', '', time(useArr ? s.arr : s.dep, useArr ? s.arrDelay : s.depDelay ?? s.arrDelay), el('span', 'node'),
         el('span', 'to', el('span', 'dest', s.name), s.skipped || s.platform || s.load ? el('span', 'sub',
           s.skipped ? el('strong', 'bad', t('skipped')) : s.platform && platform(s, d.mode, s.station, s.name), i >= next && !s.skipped && !d.canceled ? load(s.load) : null) : null));
       if (!demo || demo.has(s.station)) a.href = '#/s/' + encodeURIComponent(s.station);
-      return el('li', [i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
+      const li = el('li', [i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
+      li.hidden = i < this.first;
+      return li;
     }]));
     $('t-alerts').replaceChildren(...d.alerts.map(alertBox));
     const services = SERVICES.filter(s => d.services?.includes(s));
     $('t-services').hidden = !services.length;
     $('t-services').replaceChildren(...services.map(s => el('li', '', t('s_' + s))));
     this.drawVehicle(d, leaves, next);
-    if (!this.scrolled) {
-      this.scrolled = true;
-      $('t-stops').children[Math.max(0, Math.min(this.from, next) - 1)]?.scrollIntoView({ block: 'center' });
-    }
   },
   drawVehicle(d, leaves, next) {
     const marker = $('marker'), card = $('t-now'), li = $('t-stops').children;
     const running = !d.canceled && next > 0 && next < d.stops.length;
-    marker.hidden = !running;
+    marker.hidden = !running || next - 1 < this.first;
     const s = d.stops[Math.min(next, d.stops.length - 1)];
     const m = late(s.depDelay ?? s.arrDelay);
     const how = m == null ? '' : m === 0 ? t('onTime') : t(m > 0 ? 'late' : 'early', { n: Math.abs(m) });
     card.hidden = d.canceled || (next === 0 && m == null);
     card.replaceChildren(el('strong', '', next === d.stops.length ? t('arrived') : next === 0 ? t('waiting', { s: d.stops[0].name }) : t('towards', { s: s.name })),
       how && el('span', m > 0 ? 'bad' : 'good', how));
-    if (!running) return;
+    if (marker.hidden) { this.placed = false; return; }
     // Glide between two stops in proportion to the time left. This is an estimate.
     const arrives = s.arr + (s.arrDelay ?? s.depDelay ?? 0);
     const part = Math.min(1, Math.max(0, (now() - leaves[next - 1]) / Math.max(1, arrives - leaves[next - 1])));
-    const a = li[next - 1].offsetTop, b = li[next].offsetTop;
+    const above = $('t-before').offsetHeight, a = above + li[next - 1].offsetTop, b = above + li[next].offsetTop;
     const move = `translateY(${a + (b - a) * part}px)`;
     if (this.placed) marker.style.transform = move;
     else {
@@ -1381,15 +1329,15 @@ const trip = {
   followed() { return follow.trips.find(f => f.next?.trip === this.ref); },
   drawFollow() {
     const on = !!this.followed();
-    $('t-follow').setAttribute('aria-pressed', on);
-    $('t-follow').lastElementChild.textContent = t(on ? 'following' : 'followThis');
+    $('t-follow').classList.toggle('main', !on);
+    $('t-follow').lastElementChild.textContent = t(on ? 'seeFollowed' : 'followThis');
   },
   openFollow() {
     const d = this.data, item = this.followed();
     if (!d) return;
-    if (item?.chain) return goTo('#/j/' + item.chain);
-    const stop = item ? item.next.stop : Math.min(Math.max(this.from, 0), d.stops.length - 2);
-    follow.open({ trip: this.ref, stop, stops: d.stops, line: d.line, to: d.to, item });
+    if (item) return goTo('#/j/' + (item.chain ?? 'f' + item.id));
+    const stop = Math.min(Math.max(this.from, 0), d.stops.length - 2);
+    follow.open({ trip: this.ref, stop, stops: d.stops, line: d.line, to: d.to });
   },
   async share() {
     const d = this.data;
@@ -1425,14 +1373,14 @@ const slim = ({ show, ...leg }) => leg;
 const wireJourney = (j, x) => ({ from: j.from, to: j.to, walkIn: x.walkIn, walkOut: x.walkOut, keep: x.keep ?? [], legs: x.legs.map(slim) });
 
 const journey = {
-  /** Followed rides that belong together, first one first. */
+  /** Everything that is followed: rides that belong together, first one first, and single ones (f and their number). */
   all() {
     const chains = Map.groupBy ? Map.groupBy(follow.trips.filter(f => f.chain), f => f.chain) : follow.trips.reduce((m, f) => f.chain ? m.set(f.chain, [...(m.get(f.chain) ?? []), f]) : m, new Map());
-    return [...chains].map(([chain, list]) => {
+    return [...chains, ...follow.trips.filter(f => !f.chain).map(f => ['f' + f.id, [f]])].map(([chain, list]) => {
       const rides = list.filter(f => f.next && f.arrive).sort((a, b) => a.next.sched - b.next.sched);
-      const [first] = list, end = list.at(-1);
-      const meta = follow.journeys.find(x => x.chain === chain) ?? { from: { name: first.name, at: 's:' + first.station }, to: { name: rides.at(-1)?.arrive.name ?? end.name, at: 's:' + end.alight }, walkIn: 0, walkOut: 0 };
-      const j = { ...meta, chain, rides, lost: rides.length < list.length };
+      const [first] = list, end = list.at(-1), solo = first.chain ? null : first;
+      const meta = solo ? { from: { name: solo.name, at: 's:' + solo.station }, to: { name: solo.alight && solo.arrive ? solo.arrive.name : solo.to, at: 's:' + solo.alight }, walkIn: 0, walkOut: 0 } : follow.journeys.find(x => x.chain === chain) ?? { from: { name: first.name, at: 's:' + first.station }, to: { name: rides.at(-1)?.arrive.name ?? end.name, at: 's:' + end.alight }, walkIn: 0, walkOut: 0 };
+      const j = { ...meta, chain, solo, rides, lost: rides.length < list.length };
       j.arr = rides.length ? rides.at(-1).arrive.est + j.walkOut : null;
       j.now = rides.findIndex(f => !this.over(f)); // on board, or the next one to take
       j.over = j.now < 0;
@@ -1463,29 +1411,39 @@ const journey = {
     if (n && j.walkOut >= 60) legs.push({ kind: 'walk', secs: j.walkOut, from: {}, to: { name: j.to.name } });
     return { legs, dep: n ? j.rides[0].next.est - j.walkIn : 0, arr: j.arr };
   },
+  open: j => !!j.solo && !j.solo.alight, // no stop to get off was chosen
   strip(j) { return el('span', 'strip', ...j.rides.map((f, i) => { const b = badge(f.line, f.mode, f.next.look); if (j.over || i < j.now) b.classList.add('gone'); return b; })); },
   trouble(j) {
     if (j.off < 0 && !j.risk) return null;
     return j.off >= 0 ? t('rideOff', { l: j.rides[j.off].line }) : `${t(j.risk.state === 'missed' ? 'missedChange' : 'broken')} · ${j.risk.to.from.name}`;
   },
 
-  /** In the lists: only the ride that matters now. Everything else is one tap away. */
-  card(j) {
-    const li = el('li', 'card fav follow trip-card'), href = '#/j/' + j.chain;
+  /** What to do now. The same on the first page, in the list and on the page of the trip. */
+  now(j) {
+    const text = s => el('span', 'step', el('strong', 'what', s));
+    if (!j.rides.length) return text(t('notRunning'));
+    if (j.over) return text(j.arr ? `${t('ended')} · ${clock(j.arr)}` : t('ended'));
+    const f = j.rides[j.now], d = f.next, a = f.arrive, on = this.left(f);
+    const walk = !on && !j.now && j.walkIn >= 60 && d.est - j.walkIn > now() - 60;
+    const what = on ? this.open(j) ? t('toLast') : t('getOff', { s: a.name }) : t(walk ? 'leaveFor' : 'boardIn', { s: f.name });
+    const p = on ? { ...a, status: a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live' } : { ...d, est: walk ? d.est - j.walkIn : d.est };
+    const day = dayName(p.sched, now());
+    return el('span', 'step', badge(f.line, f.mode, d.look), el('span', 'to', el('strong', 'what', what),
+      el('span', 'sub', day !== t('today') ? el('span', '', day) : null, el('time', 'planned', clock(p.sched)), delayTag(p), p.platform ? platform(p, f.mode, on ? f.alight : f.station, on ? a.name : f.name) : null, on ? null : load(d.load))),
+    countdown(p, p.est - now() < 5400 ? 'live' : 'clock'), ...(on ? follow.aboard(f) : []));
+  },
+  repeats(j) {
+    const f = j.solo, days = dayNames().filter((_, i) => f?.weekdays & (1 << i));
+    return !days.length ? '' : t('everyDays', { d: days.length === 7 ? (lang === 'fr' ? 'jour' : 'day') : days.join(', ') });
+  },
+  /** In the lists: where it goes and what to do now. Everything else is one tap away. */
+  card(j, brief) {
+    const li = el('li', 'card trip-card' + (brief ? ' brief' : '')), href = '#/j/' + j.chain;
     const link = (cls, ...kids) => { const a = el('a', cls, ...kids); a.href = href; return a; };
-    const bad = this.trouble(j);
+    const bad = j.over ? null : this.trouble(j);
     if (bad) li.append(link('change risk', icon(PATHS.warn), el('span', '', bad), el('strong', '', t('adapt'))));
-    li.append(link('trip-head', el('span', 'to', el('span', 'dest', j.to.name), j.arr && !j.stuck ? el('span', 'fav-line', t(j.over ? 'ended' : 'arriveAt', { t: clock(j.arr) })) : null), j.rides.length > 1 ? this.strip(j) : null));
-    if (!j.rides.length) li.append(el('p', 'foot', el('span', '', t('notRunning'))));
-    if (j.over || !j.rides.length) return li;
-    const f = j.rides[j.now], d = f.next;
-    if (this.left(f)) follow.ride(li, f, false);
-    else {
-      const row = departureRow(d, d.est - now() < 5400 ? 'live' : 'clock', f.name, f.station);
-      row.querySelector('.to').insertBefore(el('span', 'fav-line', f.name), row.querySelector('.sub'));
-      li.append(row);
-    }
-    for (const a of li.querySelectorAll('a.dep')) a.href = href;
+    li.append(link('trip-head', el('span', 'dest', '→ ' + j.to.name), j.arr && !j.stuck && !j.over ? el('span', 'arr', t('arrives', { t: clock(j.arr) })) : null,
+      !brief && j.rides.length > 1 ? this.strip(j) : null, this.now(j), !brief && this.repeats(j) ? el('span', 'quiet days-text', this.repeats(j)) : null));
     return li;
   },
 
@@ -1504,9 +1462,8 @@ const journey = {
     status($('j-status'), j ? j.lost ? t('notRunning') : '' : t(follow.loaded ? 'journeyGone' : 'loading'));
     if (!j) { $('j-title').textContent = $('j-sub').textContent = ''; return; }
     $('j-title').textContent = $('journey').querySelector('.mini').textContent = j.to.name;
-    $('j-sub').textContent = [t('fromX', { s: j.from.name }), j.arr && !j.stuck && t(j.over ? 'arrivedT' : 'arriveAt', { t: clock(j.arr) })].filter(Boolean).join(' · ');
-    const [what, when] = this.next(j);
-    $('j-now').replaceChildren(el('strong', '', what), when ? el('span', '', when) : '');
+    $('j-sub').textContent = [t('fromX', { s: j.from.name }), this.repeats(j), j.arr && !j.stuck && t(j.over ? 'arrivedT' : 'arriveAt', { t: clock(j.arr) })].filter(Boolean).join(' · ');
+    patch($('j-now'), [['now', () => this.now(j)]]);
     const box = plan.timeline(j.plan, j.changes, { to: { name: j.to.name }, ends: { from: j.from.at, to: j.to.at }, after: l => this.shift(j, j.rides.indexOf(l.ride)), change: c => this.fix(j, c) });
     box.className = 'legs card';
     patch($('j-legs'), [['legs', () => box]]);
@@ -1514,22 +1471,14 @@ const journey = {
     $('j-edit').setAttribute('aria-pressed', this.editing);
     $('j-edit').lastElementChild.textContent = t(this.editing ? 'done' : 'editTrip');
     const f = j.rides[0];
+    $('j-more').hidden = !j.solo || !f || j.over;
+    $('j-more').textContent = t(this.open(j) ? 'chooseStop' : 'editFollow');
     $('j-remind').hidden = !f || this.left(f) || this.over(f);
     if (f && document.activeElement !== $('j-lead')) {
       const lead = f.lead ? Math.max(5, f.lead - mins(j.walkIn)) : 0;
       $('j-lead').replaceChildren(...[...new Set([0, 5, 10, 15, 20, 30, 45, lead])].sort((a, b) => a - b).map(n => new Option(n ? t('beforeLeaving', { n }) : t('never'), n)));
       $('j-lead').value = lead;
     }
-  },
-  /** What to do now, in a few words. */
-  next(j) {
-    const wait = s => s - now() >= 3600 ? clock(s) : s - now() < 60 ? t('nowShort') : t('inMin', { n: mins(s - now()) });
-    if (!j.rides.length) return [t('notRunning')];
-    if (j.over) return [t('ended')];
-    const f = j.rides[j.now], d = f.next;
-    if (this.left(f)) return [t('getOff', { s: f.arrive.name }), wait(f.arrive.est)];
-    if (!j.now && j.walkIn >= 60 && d.est - j.walkIn > now() - 60) return [t('leaveFor', { s: f.name }), wait(d.est - j.walkIn)];
-    return [[t('takeLine', { l: f.line }), d.platform ? t(f.mode === 'train' ? 'platform' : 'stopPoint', { p: d.platform }) : f.name].join(' · '), wait(d.est)];
   },
   /** Sooner and later, for a ride that has not left. */
   shift(j, i) {
@@ -1544,8 +1493,8 @@ const journey = {
       return b;
     };
     const a = make(f.before, 'before'), b = make(f.after, 'after');
-    if (this.off(f)) return this.fixButton(i);
-    return this.editing && (a || b) ? el('div', 'shift', a, b) : null;
+    if (this.off(f) && !j.solo) return this.fixButton(i);
+    return (this.editing || this.off(f)) && (a || b) ? el('div', 'shift', a, b) : null;
   },
   fixButton(i) {
     const b = el('button', 'primary fix', t('adaptLong'));
@@ -1585,6 +1534,13 @@ const journey = {
   async change(i, way) {
     const j = this.get(this.chain), f = j?.rides[i], o = f?.[way];
     if (!o || this.busy) return;
+    if (j.solo) {
+      this.busy = true;
+      this.draw();
+      await follow.switchTo(j.solo, o);
+      this.busy = false;
+      return this.draw();
+    }
     const ride = { trip: o.trip, stop: o.stop, alight: f.alight, walk: f.walk ?? 0, lead: f.lead, show: { line: o.line, mode: o.mode, look: o.look, est: o.est, name: f.name } };
     const short = (from, to, need, planned) => to - from < Math.max(60, need) && to - from < planned;
     const before = j.rides[i - 1], after = j.rides[i + 1];
@@ -1671,7 +1627,7 @@ const journey = {
     const j = this.get(this.chain), f = j?.rides[0];
     if (!f) return;
     try {
-      await api('/follows/trips/' + f.id, { method: 'PUT', body: { weekdays: 0, alight: f.alight, lead: n ? Math.min(90, n + mins(j.walkIn)) : 0 } });
+      await api('/follows/trips/' + f.id, { method: 'PUT', body: { weekdays: f.weekdays, alight: f.alight, lead: n ? Math.min(90, n + mins(j.walkIn)) : 0 } });
       store.set('lead', n);
       toast(n ? t('remindSet', { n }) : t('never'));
     } catch { toast(t('notSaved')); }
@@ -1680,12 +1636,16 @@ const journey = {
   async stop() {
     const j = this.get(this.chain);
     if (!j) return;
-    const undo = j.lost || j.over ? null : this.whole(j);
-    try { await api('/journeys/' + j.chain, { method: 'DELETE' }); } catch { return toast(t('notSaved')); }
+    const undo = j.lost || j.over ? null : this.whole(j), one = j.solo;
+    try { await api(one ? '/follows/trips/' + one.id : '/journeys/' + j.chain, { method: 'DELETE' }); } catch { return toast(t('notSaved')); }
     await follow.refresh();
     if (depth > 0) { depth--; history.back(); } else location.hash = '#/follow';
     toast(t('unfollowed'), undo && [t('undo'), async () => {
-      try { const { chain } = await api('/journeys', { method: 'POST', body: undo }); await follow.refresh(); goTo('#/j/' + chain); } catch { toast(t('notSaved')); }
+      try {
+        const made = one ? await api('/follows/trips', { method: 'POST', body: { trip: one.next.trip, stop: one.next.stop, weekdays: one.weekdays, lead: one.lead, alight: one.alight } }) : await api('/journeys', { method: 'POST', body: undo });
+        await follow.refresh();
+        goTo('#/j/' + (made.chain ?? 'f' + made.id));
+      } catch { toast(t('notSaved')); }
     }]);
   },
 };
@@ -1795,12 +1755,10 @@ $('favs').addEventListener('click', e => {
   const b = e.target.closest('[data-act]');
   if (b) home.tool(b.dataset.act, +b.dataset.id).catch(() => home.refresh());
 });
-$('ask-location').querySelector('button').addEventListener('click', () => home.locate());
-for (const x of TABS) $('tab-' + x).addEventListener('click', () => { home.show(x); if (x === 'follow') push.draw(); scrollTo(0, 0); });
+$('ask-location').addEventListener('click', () => home.locate());
+for (const x of TABS) $('tab-' + x).addEventListener('click', () => { home.show(x); home.refresh(); scrollTo(0, 0); });
 const setGroup = on => { station.group = on; store.set('group', on); station.loaded = station.loaded && !on; station.draw(); station.refresh(); };
-$('by-time').addEventListener('click', () => setGroup(false));
-$('by-line').addEventListener('click', () => setGroup(true));
-$('locate').addEventListener('click', () => home.locate());
+$('by').addEventListener('click', () => setGroup(!station.group));
 
 $('push-on').addEventListener('click', async () => {
   status($('push-result'));
@@ -1808,12 +1766,7 @@ $('push-on').addEventListener('click', async () => {
 });
 $('push-test').addEventListener('click', () => api('/push/test', { method: 'POST' }).then(() => status($('push-result'), t('testSent')), () => status($('push-result'), t('testFailed'))));
 $('quiet').addEventListener('change', e => api('/prefs', { method: 'PUT', body: { quiet: e.target.checked } }).catch(() => { e.target.checked = !e.target.checked; }));
-for (const list of ['coming', 'trips']) $(list).addEventListener('click', e => {
-  const b = e.target.closest('button');
-  if (b?.dataset.edit) follow.edit(+b.dataset.edit).catch(console.warn);
-  else if (b?.dataset.unfollow) follow.drop(b.dataset.unfollow).catch(console.warn);
-  else if (b?.dataset.switch) follow.switchTo(b.dataset);
-});
+$('push-ask').addEventListener('click', () => { if (push.can) push.enable().catch(console.warn); else openSettings(); });
 $('flines').addEventListener('click', e => {
   const b = e.target.closest('[data-unline]');
   if (b) api('/follows/lines/' + b.dataset.unline, { method: 'DELETE' }).then(() => follow.refresh(), console.warn);
@@ -1845,7 +1798,7 @@ document.addEventListener('click', e => {
   if (b) maps.open(JSON.parse(b.dataset.map));
 });
 $('walk').addEventListener('click', e => { if (!demo && station.info) { e.preventDefault(); maps.open(maps.station(station.info)); } });
-$('near-map').addEventListener('click', () => maps.open(maps.around(home.stops, home.pos)));
+for (const x of ['near-map', 'near-map-2']) $(x).addEventListener('click', () => maps.open(maps.around(home.stops, home.pos)));
 $('t-map').addEventListener('click', () => { if (trip.data) maps.open(maps.trip(trip.data, trip.from)); });
 $('j-map').addEventListener('click', () => { const j = journey.get(journey.chain); if (j?.rides.length) maps.open(maps.journey(j)); });
 $('j-legs').addEventListener('click', e => {
@@ -1856,9 +1809,11 @@ $('j-legs').addEventListener('click', e => {
 $('j-lead').addEventListener('change', e => { e.target.blur(); journey.setLead(+e.target.value); });
 $('j-edit').addEventListener('click', () => { journey.editing = !journey.editing; journey.draw(); });
 $('j-stop').addEventListener('click', () => journey.stop());
+$('j-more').addEventListener('click', () => follow.edit(+journey.chain.slice(1)).catch(console.warn));
 $('a-yes').addEventListener('click', () => { $('adapt').close(); journey.offer?.(); });
 $('a-no').addEventListener('click', () => $('adapt').close());
 $('t-follow').addEventListener('click', () => trip.openFollow());
+$('t-before').addEventListener('click', () => { trip.all = true; trip.placed = false; trip.draw(); });
 $('t-share').hidden = !navigator.share;
 $('t-share').addEventListener('click', () => trip.share());
 $('follow-line').addEventListener('click', () => station.toggleLine());
@@ -1875,11 +1830,10 @@ $('f-days').addEventListener('click', e => {
 });
 $('f-save').addEventListener('click', () => follow.save());
 $('f-cancel').addEventListener('click', () => $('sheet').close());
-$('f-remove').addEventListener('click', () => follow.remove());
 
 $('star').addEventListener('click', () => station.toggleStar());
 $('lines').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) station.choose(b.dataset.line === station.line ? '' : b.dataset.line, ''); });
-$('heads').addEventListener('click', e => { const b = e.target.closest('.chip'); if (b) station.choose(station.line, b.dataset.to); });
+$('heads').addEventListener('click', e => { const b = e.target.closest('[data-to]'); if (b) station.choose(station.line, b.dataset.to); });
 $('later').addEventListener('click', () => { station.later = Math.min(100, station.later + PAGE); station.refresh(); });
 $('earlier').addEventListener('click', async () => {
   const before = $('deps').offsetHeight;
@@ -1907,7 +1861,8 @@ rail.addEventListener('keydown', e => {
   if (e.key === 'Home') { e.preventDefault(); station.setTime(null); }
 });
 
-$('open-settings').addEventListener('click', () => $('settings').showModal());
+const openSettings = () => { push.draw(); $('settings').showModal(); };
+$('open-settings').addEventListener('click', openSettings);
 if (!('closedBy' in HTMLDialogElement.prototype)) {
   for (const box of document.querySelectorAll('dialog')) {
     box.addEventListener('click', e => {
@@ -1972,10 +1927,10 @@ addEventListener('online', () => { if (current) views[current.name].refresh(); }
 if (demo) {
   document.documentElement.classList.add('demo');
   $('demo-note').hidden = false;
-  $('tab-near').lastElementChild.dataset.t = 'demoStops';
+  $('near-title').dataset.t = 'demoStops';
   $('logout').dataset.t = 'signIn';
   $('logout').classList.remove('danger');
-  if (['follow', 'plan'].includes(store.get('tab'))) home.tab = 'favs';
+  if (['follow', 'plan'].includes(store.get('tab'))) home.tab = 'stops';
 }
 applyLang();
 $('install').hidden = !!demo || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;

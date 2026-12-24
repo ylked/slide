@@ -68,6 +68,17 @@ every 30 seconds whether or not anyone is watching, and visitors only get those 
 database or API work. Nothing else is open without a session, and made-up session cookies are refused before reaching
 the database. `robots.txt` asks crawlers to leave the API and the sign-in alone.
 
+## How the app is laid out
+
+One tab for each question, and nothing in two places:
+
+- **Departures**: when does it leave? Search, trips under way, stops nearby, favorites.
+- **Directions**: how do I get there?
+- **My trips**: how is my trip going? A single ride and a journey with changes look and work the same
+  (`journey` in `web/app.js`); line alerts are below.
+
+Blue is for what can be done, green and red for live times. On the sky, secondary buttons are translucent.
+
 ## Following and notifications
 
 Users can follow a trip (once, or on chosen weekdays) and a line. The server checks followed trips after every
