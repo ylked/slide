@@ -30,7 +30,8 @@ Authentik: OAuth2/OpenID provider, confidential client, redirect URI
   40 calls a minute and 18,000 a day (the key allows 50 and 20,000). Kept in memory only.
 - **Journeys** (`plan.go`): door-to-door search and addresses, also from OJP and under the same limits.
   Rides are matched to the timetable so that they can be opened and followed. Following a journey follows
-  each ride, and warns when a delay makes a change tight or impossible. Start, destination (or the phone's
+  each ride, and warns when a delay makes a change tight or impossible. Any ride can be taken sooner or
+  later; when the rest no longer fits, the app proposes a new way and asks before changing the journey. Start, destination (or the phone's
   position, to about 10 m) and typed addresses are sent to opentransportdata.swiss, without anything about
   the user; they are not logged.
 - **On trains**: how full 2nd class is expected to be, and services on board, come with the same answers.

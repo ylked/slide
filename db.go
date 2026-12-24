@@ -46,6 +46,10 @@ CREATE TABLE IF NOT EXISTS follow_trips (
 ALTER TABLE follow_trips ADD COLUMN IF NOT EXISTS skip int NOT NULL DEFAULT 0;
 ALTER TABLE follow_trips ADD COLUMN IF NOT EXISTS chain text NOT NULL DEFAULT '';
 ALTER TABLE follow_trips ADD COLUMN IF NOT EXISTS walk int NOT NULL DEFAULT 0;
+CREATE TABLE IF NOT EXISTS journeys (
+  chain text PRIMARY KEY, user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+  from_name text NOT NULL, from_at text NOT NULL, to_name text NOT NULL, to_at text NOT NULL,
+  walk_in int NOT NULL, walk_out int NOT NULL);
 CREATE TABLE IF NOT EXISTS follow_lines (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,

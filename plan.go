@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -483,74 +482,200 @@ func (a *App) getPlan(w http.ResponseWriter, r *http.Request, f *Feed) {
 
 // --- following a whole journey ---
 
-func (a *App) addJourney(w http.ResponseWriter, r *http.Request, f *Feed) {
-	var in struct {
-		Lead int32
-		Legs []struct {
-			Trip   string
-			Stop   int32
-			Alight string
-			Walk   int32 // seconds needed to change to it
+type journeyEnd struct {
+	Name string `json:"name"`
+	At   string `json:"at"` // as in a search: "s:8503000" or "g:46.94800,7.44700"
+}
+
+// journeyJSON is what a followed journey has beyond its rides.
+type journeyJSON struct {
+	Chain   string     `json:"chain"`
+	From    journeyEnd `json:"from"`
+	To      journeyEnd `json:"to"`
+	WalkIn  int32      `json:"walkIn"` // seconds to the first stop
+	WalkOut int32      `json:"walkOut"`
+}
+
+type journeyLeg struct {
+	Trip   string
+	Stop   int32
+	Alight string
+	Walk   int32 // seconds needed to change to it
+	Lead   int32 // minutes of warning, for the first one
+}
+
+type journeyInput struct {
+	journeyJSON
+	Keep []int64 // rides that stay when a journey is changed
+	Legs []journeyLeg
+}
+
+func (in *journeyInput) ok(f *Feed) bool {
+	for _, e := range []journeyEnd{in.From, in.To} {
+		if _, ok := f.place(e.At); !ok || e.Name == "" || len(e.Name) > 200 {
+			return false
 		}
 	}
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || len(in.Legs) == 0 || len(in.Legs) > 10 || in.Lead < 0 || in.Lead > 90 {
+	return len(in.Legs) <= 10 && len(in.Keep) <= 10 && len(in.Legs)+len(in.Keep) > 0 &&
+		in.WalkIn >= 0 && in.WalkIn <= 20000 && in.WalkOut >= 0 && in.WalkOut <= 20000
+}
+
+var errBadLeg = errors.New("bad ride")
+
+// rideOf checks a ride and prepares it for being followed.
+func (a *App) rideOf(ctx context.Context, f *Feed, l journeyLeg) (*followTrip, error) {
+	k, err := parseTripRef(l.Trip)
+	if err != nil {
+		return nil, errBadLeg
+	}
+	trip, _, err := a.runOf(ctx, f, k)
+	if isNoRows(err) {
+		return nil, errBadLeg
+	} else if err != nil {
+		return nil, err
+	}
+	dest, ok := f.stationByID[l.Alight]
+	if l.Stop < 0 || int(l.Stop) >= len(trip.Stops)-1 || !ok || goesTo(f, trip.Stops, l.Stop, dest) < 0 || l.Walk < 0 || l.Walk > 20000 || l.Lead < 0 || l.Lead > 90 {
+		return nil, errBadLeg
+	}
+	s, route := trip.Stops[l.Stop], &f.Routes[trip.Route]
+	st := &f.Stations[f.Stops[s.Stop].Station]
+	t := &followTrip{Station: st.ID, Name: st.Name, Line: route.Line, Mode: route.Mode, Head: trip.Head, Dep: s.Dep, Alight: l.Alight, Day: k.Day, JKey: k.JKey, Walk: l.Walk, Lead: l.Lead}
+	return t, a.markSeen(ctx, f, t, &occurrence{k, trip, l.Stop})
+}
+
+// markSeen notes how a run is doing: the user is looking at it, so only what changes from now on is news.
+func (a *App) markSeen(ctx context.Context, f *Feed, t *followTrip, o *occurrence) error {
+	v, err := a.current(ctx, f, t, o)
+	if err != nil {
+		return err
+	}
+	evaluate(t, v, time.Now().Unix())
+	for _, x := range a.alerts.matchTrip(o.key) {
+		t.State.Alerts = append(t.State.Alerts, x.ID)
+	}
+	return nil
+}
+
+// saveJourney follows a new journey, or replaces the rides of one that are not kept.
+func (a *App) saveJourney(w http.ResponseWriter, r *http.Request, f *Feed) {
+	ctx, user := r.Context(), userOf(r).ID
+	var in journeyInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil || !in.ok(f) {
 		writeError(w, 400, "bad request")
 		return
 	}
-	b := make([]byte, 8)
-	rand.Read(b)
-	chain := hex.EncodeToString(b)
-	var rows [][]any
-	for i, l := range in.Legs {
-		k, err := parseTripRef(l.Trip)
-		if err != nil {
-			writeError(w, 400, "bad trip")
+	chain := r.PathValue("chain")
+	if chain == "" {
+		b := make([]byte, 8)
+		rand.Read(b)
+		chain, in.Keep = hex.EncodeToString(b), nil
+		if len(in.Legs) == 0 {
+			writeError(w, 400, "bad request")
 			return
 		}
-		t, _, err := a.runOf(r.Context(), f, k)
-		if isNoRows(err) {
-			writeError(w, 404, "trip not found")
+	}
+	var legs []*followTrip
+	for _, l := range in.Legs {
+		t, err := a.rideOf(ctx, f, l)
+		if errors.Is(err, errBadLeg) {
+			writeError(w, 400, "bad ride")
 			return
 		} else if err != nil {
 			serverError(w, r, err)
 			return
 		}
-		dest, ok := f.stationByID[l.Alight]
-		if l.Stop < 0 || int(l.Stop) >= len(t.Stops)-1 || !ok || goesTo(f, t.Stops, l.Stop, dest) < 0 || l.Walk < 0 || l.Walk > 7200 {
-			writeError(w, 400, "bad stop")
-			return
-		}
-		lead := int32(0) // on the way, only what changes is news
-		if i == 0 {
-			lead = in.Lead
-		}
-		s, route := t.Stops[l.Stop], &f.Routes[t.Route]
-		st := &f.Stations[f.Stops[s.Stop].Station]
-		rows = append(rows, []any{userOf(r).ID, st.ID, st.Name, route.Line, route.Mode, t.Head, s.Dep, lead, l.Alight, k.Day, k.JKey, chain, l.Walk})
+		legs = append(legs, t)
 	}
-	err := pgx.BeginFunc(r.Context(), a.db, func(tx pgx.Tx) error {
-		var n int
-		if err := tx.QueryRow(r.Context(), `SELECT count(*) FROM follow_trips WHERE user_id=$1`, userOf(r).ID).Scan(&n); err != nil {
+	err := pgx.BeginFunc(ctx, a.db, func(tx pgx.Tx) error {
+		if r.PathValue("chain") != "" {
+			var n int
+			if err := tx.QueryRow(ctx, `SELECT count(*) FROM (SELECT 1 FROM follow_trips WHERE chain=$1 AND user_id=$2 FOR UPDATE) x`, chain, user).Scan(&n); err != nil {
+				return err
+			}
+			if n == 0 {
+				return pgx.ErrNoRows
+			}
+			if _, err := tx.Exec(ctx, `DELETE FROM follow_trips WHERE chain=$1 AND user_id=$2 AND NOT id = ANY($3)`, chain, user, append([]int64{}, in.Keep...)); err != nil {
+				return err
+			}
+		}
+		var all, kept int
+		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE chain=$2) FROM follow_trips WHERE user_id=$1`, user, chain).Scan(&all, &kept); err != nil {
 			return err
 		}
-		if n+len(rows) > 40 {
-			return pgx.ErrNoRows
+		if all+len(legs) > 40 || kept+len(legs) == 0 {
+			return errBusy
 		}
-		for _, x := range rows {
-			if _, err := tx.Exec(r.Context(), `INSERT INTO follow_trips (user_id, station, name, line, mode, head, dep, weekdays, lead, alight, day, jkey, chain, walk)
-				VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10,$11,$12,$13)`, x...); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO journeys (chain, user_id, from_name, from_at, to_name, to_at, walk_in, walk_out) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+			ON CONFLICT (chain) DO UPDATE SET from_name=$3, from_at=$4, to_name=$5, to_at=$6, walk_in=$7, walk_out=$8`,
+			chain, user, in.From.Name, in.From.At, in.To.Name, in.To.At, in.WalkIn, in.WalkOut); err != nil {
+			return err
+		}
+		for _, t := range legs {
+			state, _ := json.Marshal(t.State)
+			if _, err := tx.Exec(ctx, `INSERT INTO follow_trips (user_id, station, name, line, mode, head, dep, weekdays, lead, alight, day, jkey, chain, walk, state)
+				VALUES ($1,$2,$3,$4,$5,$6,$7,0,$8,$9,$10,$11,$12,$13,$14)`,
+				user, t.Station, t.Name, t.Line, t.Mode, t.Head, t.Dep, t.Lead, t.Alight, t.Day, t.JKey, chain, t.Walk, string(state)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
 	if isNoRows(err) {
+		writeError(w, 404, "journey not found")
+	} else if errors.Is(err, errBusy) {
 		writeError(w, 409, "too many")
 	} else if err != nil {
 		serverError(w, r, err)
 	} else {
 		writeJSON(w, map[string]string{"chain": chain})
 	}
+}
+
+func (a *App) deleteJourney(w http.ResponseWriter, r *http.Request) {
+	if _, err := a.db.Exec(r.Context(), `DELETE FROM follow_trips WHERE chain=$1 AND user_id=$2`, r.PathValue("chain"), userOf(r).ID); err != nil {
+		serverError(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *App) journeys(ctx context.Context, user int64) ([]journeyJSON, error) {
+	rows, err := a.db.Query(ctx, `SELECT chain, from_name, from_at, to_name, to_at, walk_in, walk_out FROM journeys WHERE user_id=$1`, user)
+	if err != nil {
+		return nil, err
+	}
+	out := []journeyJSON{}
+	var j journeyJSON
+	_, err = pgx.ForEachRow(rows, []any{&j.Chain, &j.From.Name, &j.From.At, &j.To.Name, &j.To.At, &j.WalkIn, &j.WalkOut}, func() error {
+		out = append(out, j)
+		return nil
+	})
+	return out, err
+}
+
+// endJourneys removes the journeys whose rides are all over, and what is left of deleted ones.
+func (a *App) endJourneys(ctx context.Context, list []*followTrip) error {
+	going := map[string]bool{}
+	for _, t := range list {
+		if t.Chain != "" {
+			going[t.Chain] = going[t.Chain] || !t.over
+		}
+	}
+	var over []string
+	for c, on := range going {
+		if !on {
+			over = append(over, c)
+		}
+	}
+	if len(over) > 0 {
+		if _, err := a.db.Exec(ctx, `DELETE FROM follow_trips WHERE chain = ANY($1)`, over); err != nil {
+			return err
+		}
+	}
+	_, err := a.db.Exec(ctx, `DELETE FROM journeys j WHERE NOT EXISTS (SELECT 1 FROM follow_trips t WHERE t.chain=j.chain)`)
+	return err
 }
 
 // changeState tells how a change of vehicles looks: "" is fine.
@@ -593,15 +718,15 @@ func (a *App) checkChanges(ctx context.Context, f *Feed, list []*followTrip, now
 			if is == "" && was == "tight" || is == "tight" && was == "missed" {
 				continue // better, but no reason to disturb
 			}
-			a.push.deliver(t.User, 10*time.Minute, changeNote(t, legs[len(legs)-1], is, left))
+			a.push.deliver(t.User, 10*time.Minute, changeNote(t, is, left))
 		}
 	}
 }
 
-func changeNote(t, last *followTrip, is string, left int64) func(string) Note {
+func changeNote(t *followTrip, is string, left int64) func(string) Note {
 	return func(lang string) Note {
 		text := map[string][2]string{
-			"missed": {"You will probably miss the %s at %s. Tap for other ways.", "Vous manquerez sans doute le %s de %s. Touchez pour d’autres trajets."},
+			"missed": {"You will probably miss the %s at %s. Tap to update your journey.", "Vous manquerez sans doute le %s de %s. Touchez pour adapter votre trajet."},
 			"tight":  {"Short change to the %s at %s: %d min.", "Correspondance courte pour le %s de %s : %d min."},
 			"":       {"You should catch the %s at %s after all.", "Vous devriez finalement avoir le %s de %s."},
 		}[is]
@@ -610,11 +735,9 @@ func changeNote(t, last *followTrip, is string, left int64) func(string) Note {
 			s = text[1]
 		}
 		args := []any{t.Line, hhmm(t.now.est)}
-		n := Note{Title: t.Name, Tag: fmt.Sprint("change-", t.ID), URL: "/#/follow"}
+		n := Note{Title: t.Name, Tag: fmt.Sprint("change-", t.ID), URL: "/#/j/" + t.Chain}
 		if is == "tight" {
 			args = append(args, left/60)
-		} else if is == "missed" {
-			n.URL = "/#/p?" + url.Values{"from": {"s:" + t.Station}, "to": {"s:" + last.Alight}, "at": {fmt.Sprint(t.now.est - left)}}.Encode()
 		}
 		n.Body = fmt.Sprintf(s, args...)
 		return n

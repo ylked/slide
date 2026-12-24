@@ -192,6 +192,19 @@ function patch(list, items) {
 
 const skeleton = n => Array.from({ length: n }, (_, i) => ['skeleton' + i, () => el('li', 'skeleton', el('i'), el('b'), el('i'))]);
 
+/** Confirms what was just done, with a way back where there is one. */
+let toastEnd;
+function toast(text, action) {
+  const box = $('toast');
+  const b = action && el('button', '', action[0]);
+  if (b) b.onclick = () => { box.hidden = true; action[1](); };
+  box.replaceChildren(el('span', '', text), b || '');
+  box.hidden = false;
+  if (!calm.matches) box.animate([{ opacity: 0, transform: 'translateY(1rem)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
+  clearTimeout(toastEnd);
+  toastEnd = setTimeout(() => { box.hidden = true; }, action ? 8000 : 4000);
+}
+
 function status(node, text) { node.textContent = text ?? ''; node.hidden = !text; }
 
 function stationRow(s) {
@@ -245,6 +258,7 @@ const weekdayIndex = s => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].inde
 const TABS = ['favs', 'near', 'plan', 'follow'];
 const PATHS = {
   route: '<circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/>',
+  warn: '<path d="M12 4 2.800 19.500h18.400zM12 10v4.500m0 2.300v.200"/>',
   stay: '<path d="M5 12h13m0 0-5-5m5 5-5 5"/>',
 };
 
@@ -407,23 +421,26 @@ const push = {
 // --- followed trips and lines -----------------------------------------------
 
 const follow = {
-  trips: [], lines: [], loaded: false,
+  trips: [], lines: [], journeys: [], loaded: false,
 
   async refresh() {
     try {
       const r = await api('/follows');
-      Object.assign(this, { trips: r.trips, lines: r.lines, loaded: true });
+      Object.assign(this, { trips: r.trips, lines: r.lines, journeys: r.journeys ?? [], loaded: true });
       push.key = r.pushKey;
       if (document.activeElement !== $('quiet')) $('quiet').checked = r.quiet;
     } catch (e) { if (e.status) console.warn(e); }
     this.draw();
     if (current?.name === 'station') station.drawBell();
     if (current?.name === 'trip') trip.drawFollow();
+    if (current?.name === 'journey') journey.draw();
   },
   draw() {
-    const soon = this.trips.filter(f => f.next && !f.ended && f.next.est - now() < 5400);
-    patch($('coming'), soon.map(f => [f.id, () => this.card(f)]));
-    patch($('trips'), this.trips.map(f => [f.id, () => this.card(f)]));
+    // A journey is one thing, however many rides it has.
+    const items = [...journey.all().map(j => ({ id: j.chain, at: j.rides[Math.max(0, j.now)]?.next.est, over: j.over, make: () => journey.card(j) })),
+      ...this.trips.filter(f => !f.chain).map(f => ({ id: f.id, at: f.next?.est, over: f.ended, make: () => this.card(f) }))].sort((a, b) => !!a.over - !!b.over || (a.at ?? Infinity) - (b.at ?? Infinity));
+    patch($('coming'), items.filter(x => x.at && !x.over && x.at - now() < 5400).map(x => [x.id, x.make]));
+    patch($('trips'), items.map(x => [x.id, x.make]));
     patch($('flines'), this.lines.map(l => [l.id, () => this.line(l)]));
     $('no-trips').hidden = !this.loaded || this.trips.length > 0;
     $('no-lines').hidden = !this.loaded || this.lines.length > 0;
@@ -431,8 +448,6 @@ const follow = {
   card(f) {
     const d = f.next;
     const li = el('li', 'card fav follow');
-    const link = this.change(f);
-    if (link) li.append(link);
     const button = (key, name) => { const b = el('button', 'text', t(key)); b.dataset[name] = f.id; return b; };
     if (!d) {
       li.append(el('div', 'fav-name', badge(f.line, f.mode, null), el('span', 'to', el('span', 'dest', f.to), el('span', 'fav-line', f.name))),
@@ -457,15 +472,6 @@ const follow = {
       : (days.length === 7 ? t('everyDays', { d: lang === 'fr' ? 'jour' : 'day' }) : days.length ? t('everyDays', { d: days.join(', ') }) : dayName(d.sched, now())) + (f.lead ? ` · ${t('before', { n: f.lead })}` : '');
     li.append(el('p', 'foot', el('span', '', when), f.ended ? button('remove', 'unfollow') : button(riding && f.arrive.terminus ? 'chooseStop' : 'editFollow', 'edit')));
     return li;
-  },
-  /** For a later ride of a journey: whether there is time to change to it. */
-  change(f) {
-    if (!f.chain || !f.next || f.next.est < now()) return null;
-    const prev = this.trips.filter(x => x.chain === f.chain && x.next && x.next.sched < f.next.sched).sort((a, b) => b.next.sched - a.next.sched)[0];
-    if (!prev?.arrive) return null;
-    const left = f.next.est - prev.arrive.est, planned = f.next.sched - prev.arrive.sched, walk = f.walk ?? 0;
-    const state = left < Math.min(60, planned) ? 'missedChange' : left < walk && left <= planned - 60 ? 'broken' : '';
-    return el('p', 'change' + (state ? ' risk' : ''), icon(WALK), el('span', '', [state && t(state), t('changeTime', { n: mins(left) }), walk >= 60 && (state || walk <= left) && t('needs', { n: Math.ceil(walk / 60) })].filter(Boolean).join(' · ')));
   },
   /** On board, only what lies ahead matters: when it arrives, the next stop, how many are left. */
   ride(li, f, off) {
@@ -550,7 +556,6 @@ const follow = {
       return b;
     }));
     this.daysText();
-    $('f-repeat').hidden = !!item?.chain;
     $('f-remove').hidden = !item;
     $('f-cancel').hidden = !!item;
     $('f-save').textContent = t(item ? 'done' : 'saveFollow');
@@ -578,6 +583,7 @@ const follow = {
       await allowed;
       $('sheet').close();
       await this.refresh();
+      toast(item ? t('saved') : [t('followed'), options.lead && push.on && t('remindSet', { n: options.lead })].filter(Boolean).join(' · '), item ? null : [t('view'), () => goTo('#/follow')]);
     } catch { status($('sheet-error'), t('failed')); }
     $('f-save').disabled = false;
   },
@@ -587,9 +593,10 @@ const follow = {
   },
   async remove() {
     try {
-      await api(`/follows/trips/${this.sheet.item.id}?all=1`, { method: 'DELETE' }); // a journey goes as a whole
+      await api('/follows/trips/' + this.sheet.item.id, { method: 'DELETE' });
       $('sheet').close();
       await this.refresh();
+      toast(t('unfollowed'));
     } catch { status($('sheet-error'), t('failed')); }
   },
 };
@@ -654,6 +661,7 @@ const plan = {
     try {
       const q = new URLSearchParams({ from: await this.param(this.from), to: await this.param(this.to) });
       if (signal.aborted) return;
+      this.asked = { from: q.get('from'), to: q.get('to') };
       let at = this.at, by = this.by;
       if (way === 'later') { at = Math.max(...list.map(x => x.dep)) + 60; by = 'dep'; }
       if (way === 'earlier') { at = Math.min(...list.map(x => x.dep)); by = 'dep'; q.set('dir', 'earlier'); }
@@ -750,7 +758,8 @@ const plan = {
     if (open) li.append(this.detail(x, ch));
     return li;
   },
-  detail(x, ch) {
+  /** The steps of a journey, planned or followed. */
+  timeline(x, ch, { to, after, change }) {
     const box = el('div', 'legs');
     const spot = (p, l, side) => el('div', 'leg-stop', this.when(p), el('span', 'dest', p.name), this.plat(p, l.mode), side && el('span', 'side', t('side_' + side)));
     x.legs.forEach((l, i) => {
@@ -760,24 +769,28 @@ const plan = {
           const from = x.legs.slice(0, i).findLast(o => o.kind === 'ride').to;
           const moved = from.station !== l.from.station;
           box.append(el('p', 'leg-change' + (c.state ? ' bad' : ''), icon(c.stay ? PATHS.stay : WALK), el('span', '', c.stay ? t('stay')
-            : [t(moved ? 'walkTo' : 'changeAt', { s: l.from.name }), t('changeTime', { n: mins(c.left) }), c.walk >= 60 && (c.state || c.walk <= c.left) && t('needs', { n: Math.ceil(c.walk / 60) })].filter(Boolean).join(' · '))));
+            : [t(moved ? 'walkTo' : 'changeAt', { s: l.from.name }), c.state === 'missed' ? t('missedChange') : t('changeTime', { n: mins(c.left) }), c.state !== 'missed' && c.walk >= 60 && (c.state || c.walk <= c.left) && t('needs', { n: Math.ceil(c.walk / 60) })].filter(Boolean).join(' · '))), change?.(c) ?? '');
         }
         const ride = el(l.trip ? 'a' : 'div', 'leg-ride', badge(l.line, l.mode, l.look), el('span', 'to', el('span', '', '→ ' + l.head),
           el('span', 'sub', l.canceled ? el('strong', 'bad', t('canceled')) : null, el('span', '', l.between ? t(l.between === 1 ? 'between1' : 'betweenN', { n: l.between }) : t('between0')), load(l.load))));
         if (l.trip) ride.href = `#/t/${l.trip}?s=${l.stop}`;
-        box.append(el('div', 'leg ' + l.mode, spot(l.from, l), ride, spot(l.to, l, l.side)));
+        box.append(el('div', `leg ${l.mode}${l.ride && journey.over(l.ride) ? ' gone' : ''}`, spot(l.from, l), ride, spot(l.to, l, l.side)), after?.(l) ?? '');
       } else if ((i === 0 || i === x.legs.length - 1) && l.secs >= 60) {
-        const p = i === x.legs.length - 1 ? { ...l.to, name: l.to.station ? l.to.name : this.title(this.to) } : l.to;
+        const p = i === x.legs.length - 1 ? { ...l.to, name: l.to.station ? l.to.name : this.title(to) } : l.to;
         const a = el('a', 'leg-change', icon(WALK), el('span', '', `${i === 0 ? clock(x.dep) + ' · ' : ''}${t('walkTo', { s: p.name })} · ${mins(l.secs)} min`));
-        const at = this.to && !this.to.id && !this.to.me && i ? this.to : p;
+        const at = to && !to.id && !to.me && to.lat && i ? to : p;
         if (at.lat) { a.href = `https://maps.apple.com/?daddr=${at.lat},${at.lon}&dirflg=w`; a.target = '_blank'; a.rel = 'noopener'; }
         box.append(a);
       }
     });
+    return box;
+  },
+  detail(x, ch) {
+    const box = this.timeline(x, ch, { to: this.to });
     const rides = this.rides(x), can = rides.length && rides.every(l => l.trip) && !x.canceled;
     const acts = el('div', 'leg-acts');
     if (can) {
-      const on = this.followed(x), b = el('button', 'primary' + (on ? ' soft' : ''), t(on ? 'followingJourney' : 'followJourney'));
+      const on = this.followed(x), b = el('button', 'primary' + (on ? ' soft' : ''), t(on ? 'seeFollowed' : 'followJourney'));
       b.dataset.go = x.id;
       b.disabled = !!this.busy;
       acts.append(b);
@@ -788,20 +801,21 @@ const plan = {
   },
   async toggleFollow(id) {
     const x = this.trips.find(o => o.id === id), on = this.followed(x);
+    if (on) return goTo('#/j/' + on.chain);
     // Asked first, while the tap still counts as one.
-    const allowed = on || push.on ? null : push.enable().catch(e => console.warn(e));
+    const allowed = push.on ? null : push.enable().catch(e => console.warn(e));
     this.busy = true;
     this.draw();
     try {
-      if (on) await api(`/follows/trips/${on.id}?all=1`, { method: 'DELETE' });
-      else {
-        const ch = this.changes(x), before = x.legs[0].kind === 'ride' ? 0 : mins(x.legs[0].secs);
-        await api('/follows/journey', { method: 'POST', body: { lead: Math.min(90, (store.get('lead') || 10) + before),
-          legs: this.rides(x).map(l => ({ trip: l.trip, stop: l.stop, alight: l.to.station, walk: ch.find(c => c.to === l)?.stay ? 0 : ch.find(c => c.to === l)?.walk ?? 0 })) } });
-      }
+      const r = toRides(x), remind = store.get('lead') ?? 10;
+      r.legs[0].lead = remind ? Math.min(90, remind + mins(r.walkIn)) : 0;
+      const end = (p, at, near) => ({ name: p.me ? near : this.title(p), at });
+      const { chain } = await api('/journeys', { method: 'POST', body: wireJourney({ from: end(this.from, this.asked.from, r.legs[0].show.name), to: end(this.to, this.asked.to, this.rides(x).at(-1).to.name) }, r) });
       await allowed;
       await follow.refresh();
-    } catch (e) { console.warn(e); status($('p-status'), t('failed')); }
+      goTo('#/j/' + chain);
+      toast([t('journeyFollowed'), push.on ? remind && t('remindSet', { n: remind }) : t('noPushYet')].filter(Boolean).join(' · '));
+    } catch (e) { console.warn(e); toast(t('notSaved')); }
     this.busy = false;
     this.draw();
   },
@@ -1287,6 +1301,7 @@ const trip = {
   openFollow() {
     const d = this.data, item = this.followed();
     if (!d) return;
+    if (item?.chain) return goTo('#/j/' + item.chain);
     const stop = item ? item.next.stop : Math.min(Math.max(this.from, 0), d.stops.length - 2);
     follow.open({ trip: this.ref, stop, stops: d.stops, line: d.line, to: d.to, item });
   },
@@ -1301,9 +1316,298 @@ const trip = {
   tick() { this.draw(); },
 };
 
+// --- followed journeys --------------------------------------------------------
+
+/** Journeys the planner proposes that can really be taken and followed. */
+const findJourneys = async q => (await api('/plan?' + new URLSearchParams(q))).trips.filter(x => !x.canceled && !x.broken && plan.rides(x).every(l => l.trip));
+
+/** The rides of a planned journey as they are sent to the server, with the walks around them. */
+function toRides(x, margin = 0) {
+  const legs = [], changes = plan.changes(x);
+  let walkIn = 0, walkOut = 0;
+  for (const l of x.legs) {
+    if (l.kind !== 'ride') { walkOut += l.secs; continue; }
+    if (!legs.length) walkIn = walkOut;
+    walkOut = 0;
+    const c = changes.find(c => c.to === l);
+    // No time at all means that the vehicle goes on under another name.
+    legs.push({ trip: l.trip, stop: l.stop, alight: l.to.station, walk: !c ? walkIn + margin : c.stay ? 0 : Math.max(1, c.walk), show: { line: l.line, mode: l.mode, look: l.look, est: l.from.est, name: l.from.name } });
+  }
+  return { legs, walkIn: legs.length ? walkIn : 0, walkOut };
+}
+const slim = ({ show, ...leg }) => leg;
+const wireJourney = (j, x) => ({ from: j.from, to: j.to, walkIn: x.walkIn, walkOut: x.walkOut, keep: x.keep ?? [], legs: x.legs.map(slim) });
+
+const journey = {
+  /** Followed rides that belong together, first one first. */
+  all() {
+    const chains = Map.groupBy ? Map.groupBy(follow.trips.filter(f => f.chain), f => f.chain) : follow.trips.reduce((m, f) => f.chain ? m.set(f.chain, [...(m.get(f.chain) ?? []), f]) : m, new Map());
+    return [...chains].map(([chain, list]) => {
+      const rides = list.filter(f => f.next && f.arrive).sort((a, b) => a.next.sched - b.next.sched);
+      const [first] = list, end = list.at(-1);
+      const meta = follow.journeys.find(x => x.chain === chain) ?? { from: { name: first.name, at: 's:' + first.station }, to: { name: rides.at(-1)?.arrive.name ?? end.name, at: 's:' + end.alight }, walkIn: 0, walkOut: 0 };
+      const j = { ...meta, chain, rides, lost: rides.length < list.length };
+      j.arr = rides.length ? rides.at(-1).arrive.est + j.walkOut : null;
+      j.now = rides.findIndex(f => !this.over(f)); // on board, or the next one to take
+      j.over = j.now < 0;
+      j.plan = this.view(j);
+      j.changes = plan.changes(j.plan);
+      j.risk = j.over ? null : j.changes.find((c, i) => i + 1 >= j.now && c.state && !this.left(rides[i + 1]));
+      j.off = j.over ? -1 : rides.findIndex((f, i) => i >= j.now && this.off(f));
+      j.stuck = j.off >= 0 || j.risk?.state === 'missed'; // it does not get there as planned
+      return j;
+    });
+  },
+  get: chain => journey.all().find(j => j.chain === chain),
+  off: f => ['canceled', 'skipped'].includes(f.next.status) || !!f.arrive.skipped,
+  // Half a minute of doubt, as predictions are not exact to the second.
+  left(f) { return !this.off(f) && f.next.est < now() - 30; },
+  over: f => f.ended || f.arrive.est < now() - 30,
+  /** In the form of a planned journey, so that both look the same. */
+  view(j) {
+    const legs = [], n = j.rides.length;
+    if (n && j.walkIn >= 60) legs.push({ kind: 'walk', secs: j.walkIn, from: {}, to: { name: j.rides[0].name } });
+    j.rides.forEach((f, i) => {
+      if (i) legs.push({ kind: 'change', secs: f.walk ?? 0, stay: !f.walk });
+      const d = f.next, a = f.arrive;
+      legs.push({ kind: 'ride', ride: f, line: f.line, mode: f.mode, look: d.look, head: f.to, trip: d.trip, stop: d.stop, load: d.load, side: a.side, canceled: this.off(f), between: Math.max(0, (f.stops?.length ?? 1) - 1),
+        from: { name: f.name, station: f.station, sched: d.sched, est: d.est, delay: d.delay, platform: d.platform, platformChanged: d.platformChanged },
+        to: { name: a.name, station: f.alight, sched: a.sched, est: a.est, delay: a.delay, platform: a.platform, platformChanged: a.platformChanged } });
+    });
+    if (n && j.walkOut >= 60) legs.push({ kind: 'walk', secs: j.walkOut, from: {}, to: { name: j.to.name } });
+    return { legs, dep: n ? j.rides[0].next.est - j.walkIn : 0, arr: j.arr };
+  },
+  strip(j) { return el('span', 'strip', ...j.rides.map((f, i) => { const b = badge(f.line, f.mode, f.next.look); if (j.over || i < j.now) b.classList.add('gone'); return b; })); },
+  trouble(j) {
+    if (j.off < 0 && !j.risk) return null;
+    return j.off >= 0 ? t('rideOff', { l: j.rides[j.off].line }) : `${t(j.risk.state === 'missed' ? 'missedChange' : 'broken')} · ${j.risk.to.from.name}`;
+  },
+
+  /** In the lists: only the ride that matters now. Everything else is one tap away. */
+  card(j) {
+    const li = el('li', 'card fav follow trip-card'), href = '#/j/' + j.chain;
+    const link = (cls, ...kids) => { const a = el('a', cls, ...kids); a.href = href; return a; };
+    const bad = this.trouble(j);
+    if (bad) li.append(link('change risk', icon(PATHS.warn), el('span', '', bad), el('strong', '', t('adapt'))));
+    li.append(link('trip-head', el('span', 'to', el('span', 'dest', j.to.name), j.arr && !j.stuck ? el('span', 'fav-line', t(j.over ? 'ended' : 'arriveAt', { t: clock(j.arr) })) : null), j.rides.length > 1 ? this.strip(j) : null));
+    if (!j.rides.length) li.append(el('p', 'foot', el('span', '', t('notRunning'))));
+    if (j.over || !j.rides.length) return li;
+    const f = j.rides[j.now], d = f.next;
+    if (this.left(f)) follow.ride(li, f, false);
+    else {
+      const row = departureRow(d, d.est - now() < 5400 ? 'live' : 'clock', f.name);
+      row.querySelector('.to').insertBefore(el('span', 'fav-line', f.name), row.querySelector('.sub'));
+      li.append(row);
+    }
+    for (const a of li.querySelectorAll('a.dep')) a.href = href;
+    return li;
+  },
+
+  enter(chain) {
+    setSky(now());
+    this.editing = false;
+    this.chain = chain;
+    this.draw();
+    follow.refresh();
+  },
+  refresh() { follow.refresh(); },
+  tick() { this.draw(); },
+  draw() {
+    const j = this.get(this.chain);
+    for (const id of ['j-now', 'j-legs', 'j-end']) $(id).hidden = !j;
+    status($('j-status'), j ? j.lost ? t('notRunning') : '' : t(follow.loaded ? 'journeyGone' : 'loading'));
+    if (!j) { $('j-title').textContent = $('j-sub').textContent = ''; return; }
+    $('j-title').textContent = $('journey').querySelector('.mini').textContent = j.to.name;
+    $('j-sub').textContent = [t('fromX', { s: j.from.name }), j.arr && !j.stuck && t(j.over ? 'arrivedT' : 'arriveAt', { t: clock(j.arr) })].filter(Boolean).join(' · ');
+    const [what, when] = this.next(j);
+    $('j-now').replaceChildren(el('strong', '', what), when ? el('span', '', when) : '');
+    const box = plan.timeline(j.plan, j.changes, { to: { name: j.to.name }, after: l => this.shift(j, j.rides.indexOf(l.ride)), change: c => this.fix(j, c) });
+    box.className = 'legs card';
+    patch($('j-legs'), [['legs', () => box]]);
+    $('j-edit').hidden = j.over || !j.rides.length;
+    $('j-edit').setAttribute('aria-pressed', this.editing);
+    $('j-edit').lastElementChild.textContent = t(this.editing ? 'done' : 'editTrip');
+    const f = j.rides[0];
+    $('j-remind').hidden = !f || this.left(f) || this.over(f);
+    if (f && document.activeElement !== $('j-lead')) {
+      const lead = f.lead ? Math.max(5, f.lead - mins(j.walkIn)) : 0;
+      $('j-lead').replaceChildren(...[...new Set([0, 5, 10, 15, 20, 30, 45, lead])].sort((a, b) => a - b).map(n => new Option(n ? t('beforeLeaving', { n }) : t('never'), n)));
+      $('j-lead').value = lead;
+    }
+  },
+  /** What to do now, in a few words. */
+  next(j) {
+    const wait = s => s - now() >= 3600 ? clock(s) : s - now() < 60 ? t('nowShort') : t('inMin', { n: mins(s - now()) });
+    if (!j.rides.length) return [t('notRunning')];
+    if (j.over) return [t('ended')];
+    const f = j.rides[j.now], d = f.next;
+    if (this.left(f)) return [t('getOff', { s: f.arrive.name }), wait(f.arrive.est)];
+    if (!j.now && j.walkIn >= 60 && d.est - j.walkIn > now() - 60) return [t('leaveFor', { s: f.name }), wait(d.est - j.walkIn)];
+    return [[t('takeLine', { l: f.line }), d.platform ? t(f.mode === 'train' ? 'platform' : 'stopPoint', { p: d.platform }) : f.name].join(' · '), wait(d.est)];
+  },
+  /** Sooner and later, for a ride that has not left. */
+  shift(j, i) {
+    const f = j.rides[i];
+    if (i < 0 || f.ended || this.left(f) && f.next.est < now() - 900) return null;
+    const prev = j.rides[i - 1], fixed = prev && (this.left(prev) || this.over(prev));
+    const make = (o, key) => {
+      if (!o || o.est <= now() || fixed && o.est - prev.arrive.est < 60) return null;
+      const b = el('button', key, el('span', '', t(key === 'before' ? 'takeSooner' : 'takeLater')), badge(o.line, o.mode, o.look), el('strong', late(o.delay) > 0 ? 'bad' : '', clock(o.est)));
+      Object.assign(b.dataset, { shift: i, way: key });
+      b.disabled = !!this.busy;
+      return b;
+    };
+    const a = make(f.before, 'before'), b = make(f.after, 'after');
+    if (this.off(f)) return this.fixButton(i);
+    return this.editing && (a || b) ? el('div', 'shift', a, b) : null;
+  },
+  fixButton(i) {
+    const b = el('button', 'primary fix', t('adaptLong'));
+    b.dataset.fix = i;
+    b.disabled = !!this.busy;
+    return b;
+  },
+  fix(j, c) {
+    const i = j.rides.indexOf(c.to.ride);
+    return c.state && i >= j.now && !this.left(j.rides[i]) && !this.off(j.rides[i]) ? this.fixButton(i) : null;
+  },
+
+  // --- changing it
+  row: (f, i) => ({ keep: f.id, show: { line: f.line, mode: f.mode, look: f.next.look, est: f.next.est, name: f.name }, i }),
+  whole: j => ({ from: j.from, to: j.to, walkIn: j.walkIn, walkOut: j.walkOut, keep: [], legs: j.rides.map(f => ({ trip: f.next.trip, stop: f.next.stop, alight: f.alight, walk: f.walk ?? 0, lead: f.lead })) }),
+  lead: (f, before, walk) => f.lead ? Math.min(90, Math.max(5, f.lead - mins(before)) + mins(walk)) : 0,
+  /** The best way on from ride n, for someone who gets there at a given time. */
+  async onward(j, n, at) {
+    const prev = j.rides[n - 1];
+    const here = prev && j.rides[n]?.station === prev.alight;
+    const margin = here ? Math.max(120, j.rides[n].walk ?? 0) : 0; // the planner does not know that a change is needed
+    const from = prev ? 's:' + prev.alight : j.from.at;
+    if (from === j.to.at) return { legs: [], walkIn: 0, walkOut: 0, arr: at };
+    const list = (await findJourneys({ from, to: j.to.at, at: Math.max(at, now()) + margin })).filter(x => x.dep >= at);
+    const [best] = list.sort((a, b) => a.arr - b.arr || b.dep - a.dep);
+    return best && { ...toRides(best, margin), arr: best.arr };
+  },
+  /** The best way to be at ride n by a given time, from where the user is by then. */
+  async upTo(j, n, by) {
+    const k = j.rides.findIndex(f => !this.left(f) && !this.over(f)), prev = j.rides[k - 1];
+    const margin = Math.min(300, Math.max(120, j.rides[n].station === j.rides[n - 1].alight ? j.rides[n].walk ?? 0 : 0));
+    const from = prev ? 's:' + prev.alight : j.from.at, start = prev ? prev.arrive.est + 60 : now();
+    const list = (await findJourneys({ from, to: 's:' + j.rides[n].station, at: by - margin, by: 'arr' })).filter(x => x.dep >= start && x.arr <= by - 60);
+    const [best] = list.sort((a, b) => b.dep - a.dep || b.arr - a.arr);
+    return best && { ...toRides(best, prev ? 60 : 0), k, margin };
+  },
+  async change(i, way) {
+    const j = this.get(this.chain), f = j?.rides[i], o = f?.[way];
+    if (!o || this.busy) return;
+    const ride = { trip: o.trip, stop: o.stop, alight: f.alight, walk: f.walk ?? 0, lead: f.lead, show: { line: o.line, mode: o.mode, look: o.look, est: o.est, name: f.name } };
+    const short = (from, to, need, planned) => to - from < Math.max(60, need) && to - from < planned;
+    const before = j.rides[i - 1], after = j.rides[i + 1];
+    const early = before && !this.left(before) && !this.over(before) && short(before.arrive.est, o.est, f.walk ?? 0, f.next.sched - before.arrive.sched);
+    const lateOn = after && short(o.arrive, after.next.est, after.walk ?? 0, after.next.sched - f.arrive.sched);
+    const only = { list: j.rides.map((x, n) => n === i ? ride : this.row(x, n)), walkIn: j.walkIn, walkOut: j.walkOut, arr: after ? j.arr : o.arrive + j.walkOut };
+    if (!early && !lateOn) return this.save(j, only, t('nowTaking', { l: o.line, t: clock(o.est) }));
+    const at = lateOn ? after : f, left = lateOn ? after.next.est - o.arrive : o.est - before.arrive.est;
+    const why = t(left < 60 ? 'wouldMiss' : 'wouldTight', { l: o.line, t: clock(o.est), s: at.name, n: mins(left), m: Math.ceil((at.walk ?? 0) / 60) });
+    await this.propose(j, why, left >= 60 && !(early && lateOn) ? only : null, async () => {
+      const [head, tail] = await Promise.all([early ? this.upTo(j, i, o.est) : null, lateOn ? this.onward(j, i + 1, o.arrive) : null]);
+      if (early && !head || lateOn && !tail) return null;
+      const list = [...only.list];
+      let { walkIn, walkOut, arr } = only;
+      if (lateOn) { list.splice(i + 1, list.length, ...tail.legs); ({ walkOut, arr } = tail); }
+      if (early) {
+        const { k } = head;
+        list[i] = { ...ride, lead: 0, walk: head.walkOut || head.margin };
+        list.splice(k, i - k, ...head.legs);
+        if (!k) {
+          if (head.legs.length) ({ walkIn } = head); else walkIn = head.walkOut;
+          list[0] = { ...list[0], lead: this.lead(j.rides[0], j.walkIn, walkIn) };
+        }
+      }
+      return { list, walkIn, walkOut, arr };
+    });
+  },
+  /** A connection that no longer works out: another way on from there. */
+  async repair(n) {
+    const j = this.get(this.chain);
+    if (!j?.rides[n] || this.busy) return;
+    const prev = j.rides[n - 1], at = prev ? prev.arrive.est : Math.max(now(), j.rides[0].next.est - j.walkIn - 600);
+    await this.propose(j, this.trouble(j) ?? t('broken'), null, async () => {
+      const tail = await this.onward(j, n, at);
+      if (!tail) return null;
+      if (!n && tail.legs[0]) tail.legs[0].lead = this.lead(j.rides[0], j.walkIn, tail.walkIn);
+      return { list: [...j.rides.slice(0, n).map(this.row), ...tail.legs], walkIn: n ? j.walkIn : tail.walkIn, walkOut: tail.walkOut, arr: tail.arr };
+    });
+  },
+  /** Shows what would change and asks, before anything is saved. */
+  async propose(j, why, only, make) {
+    const turn = this.turn = {}, old = new Set(j.rides.map(f => f.next.trip));
+    this.offer = null;
+    $('a-why').textContent = why;
+    status($('a-status'), t('searching'));
+    $('a-list').replaceChildren();
+    $('a-arr').textContent = '';
+    $('a-yes').hidden = false;
+    $('a-yes').disabled = true;
+    $('a-only').hidden = !only;
+    $('a-only').onclick = () => { $('adapt').close(); this.save(j, only, t('tripUpdated')); };
+    if (!$('adapt').open) $('adapt').showModal();
+    let x, text = 'noOther';
+    try { x = await make(); } catch (e) { console.warn(e); text = e.status === 429 ? 'planBusy' : 'planFailed'; }
+    if (turn !== this.turn || !$('adapt').open) return;
+    if (x && !x.list.length) x = null;
+    if (x?.list.every(l => l.keep || old.has(l.trip)) && x.list.length === j.rides.length) x = null;
+    status($('a-status'), x ? '' : t(text));
+    $('a-yes').hidden = !x;
+    if (!x) return;
+    $('a-list').replaceChildren(...x.list.filter(l => !(l.keep && this.over(j.rides[l.i]))).map(l => el('li', l.keep ? '' : 'fresh', el('time', '', clock(l.show.est)), badge(l.show.line, l.show.mode, l.show.look), el('span', 'dest', l.show.name), l.keep ? null : el('small', '', t('changed')))));
+    const by = j.stuck ? 0 : Math.round((x.arr - j.arr) / 60);
+    $('a-arr').replaceChildren(el('span', '', t('arriveAt', { t: clock(x.arr) })), by ? el('strong', by > 0 ? 'bad' : 'good', t(by > 0 ? 'laterBy' : 'soonerBy', { n: Math.abs(by) })) : j.stuck ? '' : el('span', 'good', t('sameArrival')));
+    $('a-yes').disabled = false;
+    this.offer = () => this.save(j, x, t('tripUpdated'));
+  },
+  async save(j, x, text) {
+    const undo = j.lost ? null : this.whole(j);
+    const body = wireJourney(j, { ...x, keep: x.list.filter(l => l.keep).map(l => l.keep), legs: x.list.filter(l => !l.keep) });
+    if (await this.put(j.chain, body)) toast(text, undo && [t('undo'), () => this.put(j.chain, undo).then(ok => ok && toast(t('undone')))]);
+  },
+  async put(chain, body) {
+    if (this.busy) return false;
+    this.busy = true;
+    this.draw();
+    let ok = true;
+    try { await api('/journeys/' + chain, { method: 'PUT', body }); } catch (e) { ok = false; console.warn(e); toast(t('notSaved')); }
+    await follow.refresh();
+    this.busy = false;
+    this.draw();
+    return ok;
+  },
+  async setLead(n) {
+    const j = this.get(this.chain), f = j?.rides[0];
+    if (!f) return;
+    try {
+      await api('/follows/trips/' + f.id, { method: 'PUT', body: { weekdays: 0, alight: f.alight, lead: n ? Math.min(90, n + mins(j.walkIn)) : 0 } });
+      store.set('lead', n);
+      toast(n ? t('remindSet', { n }) : t('never'));
+    } catch { toast(t('notSaved')); }
+    follow.refresh();
+  },
+  async stop() {
+    const j = this.get(this.chain);
+    if (!j) return;
+    const undo = j.lost || j.over ? null : this.whole(j);
+    try { await api('/journeys/' + j.chain, { method: 'DELETE' }); } catch { return toast(t('notSaved')); }
+    await follow.refresh();
+    if (depth > 0) { depth--; history.back(); } else location.hash = '#/follow';
+    toast(t('unfollowed'), undo && [t('undo'), async () => {
+      try { const { chain } = await api('/journeys', { method: 'POST', body: undo }); await follow.refresh(); goTo('#/j/' + chain); } catch { toast(t('notSaved')); }
+    }]);
+  },
+};
+
 // --- navigation -------------------------------------------------------------
 
-const views = { home, search, station, trip };
+const views = { home, search, station, trip, journey };
+function goTo(hash) { if (location.hash === hash) return; depth++; forward = true; location.hash = hash; }
 let current = null;
 let depth = 0;
 const scrolls = new Map();
@@ -1326,7 +1630,7 @@ function route() {
 function show(back) {
   const [path, query = ''] = location.hash.slice(1).split('?');
   const [, kind, id] = path.split('/');
-  const name = kind === 's' && id ? 'station' : kind === 't' && id ? 'trip' : kind === 'search' ? 'search' : 'home';
+  const name = kind === 's' && id ? 'station' : kind === 't' && id ? 'trip' : kind === 'j' && id && !demo ? 'journey' : kind === 'search' ? 'search' : 'home';
   if (current) scrolls.set(current.hash, scrollY);
   $('login').hidden = true;
   for (const v of Object.keys(views)) $(v).hidden = v !== name;
@@ -1442,6 +1746,16 @@ $('plans').addEventListener('click', e => {
   else if (b?.dataset.go) plan.toggleFollow(b.dataset.go);
   else if (b?.dataset.share) plan.share(b.dataset.share);
 });
+$('j-legs').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b?.dataset.way) journey.change(+b.dataset.shift, b.dataset.way);
+  else if (b?.dataset.fix) journey.repair(+b.dataset.fix);
+});
+$('j-lead').addEventListener('change', e => { e.target.blur(); journey.setLead(+e.target.value); });
+$('j-edit').addEventListener('click', () => { journey.editing = !journey.editing; journey.draw(); });
+$('j-stop').addEventListener('click', () => journey.stop());
+$('a-yes').addEventListener('click', () => { $('adapt').close(); journey.offer?.(); });
+$('a-no').addEventListener('click', () => $('adapt').close());
 $('t-follow').addEventListener('click', () => trip.openFollow());
 $('t-share').hidden = !navigator.share;
 $('t-share').addEventListener('click', () => trip.share());

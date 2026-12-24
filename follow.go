@@ -38,6 +38,7 @@ type followTrip struct {
 	Chain    string      `json:"chain,omitempty"` // the rides of one journey share it
 	Walk     int32       `json:"walk,omitempty"`  // seconds needed to change to it
 	now      *followed
+	over     bool // finished long enough to be dropped
 }
 
 // followState remembers what was already said about the current run.
@@ -324,6 +325,13 @@ func platformAge(v *followed, now int64) time.Duration {
 
 func hhmm(s int64) string { return time.Unix(s, 0).In(zurich).Format("15:04") }
 
+func (t *followTrip) url(v *followed) string {
+	if t.Chain != "" {
+		return "/#/j/" + t.Chain
+	}
+	return fmt.Sprintf("/#/t/%s?s=%d", tripRef(v.key), v.stop)
+}
+
 func followNote(t *followTrip, v *followed, ev event, now int64) func(string) Note {
 	return func(lang string) Note {
 		tr := func(en, fr string) string {
@@ -332,7 +340,7 @@ func followNote(t *followTrip, v *followed, ev event, now int64) func(string) No
 			}
 			return en
 		}
-		n := Note{Title: t.Line + " → " + t.Head, Tag: fmt.Sprint("trip-", t.ID), URL: fmt.Sprintf("/#/t/%s?s=%d", tripRef(v.key), v.stop)}
+		n := Note{Title: t.Line + " → " + t.Head, Tag: fmt.Sprint("trip-", t.ID), URL: t.url(v)}
 		when := hhmm(v.est)
 		if v.delay != nil {
 			if m := *v.delay / 60; m != 0 {
@@ -381,6 +389,9 @@ func (a *App) checkTrips(ctx context.Context) {
 		}
 	}
 	a.checkChanges(ctx, f, list, now.Unix())
+	if err := a.endJourneys(ctx, list); err != nil {
+		log.Printf("journeys: %v", err)
+	}
 }
 
 func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Time) error {
@@ -407,7 +418,9 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 		}
 		t.now = v
 		if once && n > v.arrived()+keepFinished {
-			return a.forget(ctx, t)
+			if err := a.forget(ctx, t); err != nil || t.Chain == "" {
+				return err
+			}
 		}
 		if n > v.end+1800 {
 			continue
@@ -438,7 +451,7 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 		}
 		for _, x := range texts {
 			a.push.deliver(t.User, time.Hour, func(lang string) Note {
-				return Note{Title: t.Line + " → " + t.Head, Body: alertText(x, lang), Tag: "alert-" + x.ID, URL: fmt.Sprintf("/#/t/%s?s=%d", tripRef(v.key), v.stop)}
+				return Note{Title: t.Line + " → " + t.Head, Body: alertText(x, lang), Tag: "alert-" + x.ID, URL: t.url(v)}
 			})
 		}
 	}
@@ -450,6 +463,9 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 
 // forget drops a finished single trip, unless the user changed it in the meantime.
 func (a *App) forget(ctx context.Context, t *followTrip) error {
+	if t.over = true; t.Chain != "" { // the rides of a journey stay together until its end
+		return nil
+	}
 	_, err := a.db.Exec(ctx, `DELETE FROM follow_trips WHERE id=$1 AND weekdays=0 AND day=$2 AND jkey=$3`, t.ID, t.Day, t.JKey)
 	return err
 }
@@ -773,15 +789,9 @@ func (a *App) switchFollow(w http.ResponseWriter, r *http.Request, f *Feed) {
 	route := &f.Routes[trip.Route]
 	t := &followTrip{Station: old.Station, Name: old.Name, Line: route.Line, Mode: route.Mode, Head: trip.Head, Dep: trip.Stops[in.Stop].Dep,
 		Lead: old.Lead, Alight: old.Alight, Day: k.Day, JKey: k.JKey}
-	// The user has just seen its state, so only what changes from now on is news.
-	v, err := a.current(ctx, f, t, &occurrence{k, trip, int32(in.Stop)})
-	if err != nil {
+	if err := a.markSeen(ctx, f, t, &occurrence{k, trip, int32(in.Stop)}); err != nil {
 		serverError(w, r, err)
 		return
-	}
-	evaluate(t, v, time.Now().Unix())
-	for _, x := range a.alerts.matchTrip(k) {
-		t.State.Alerts = append(t.State.Alerts, x.ID)
 	}
 	t.State.From = append(slices.DeleteFunc(old.State.From, func(x string) bool { return x == in.From }), in.From)
 	if n := len(t.State.From); n > 20 {
@@ -821,6 +831,7 @@ func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
 	now := time.Now()
 	out := make([]followedJSON, 0, len(trips))
 	var soon []*Departure
+	going := map[string]bool{} // journeys that are not over
 	for _, t := range trips {
 		j, gone := followedJSON{followTrip: t}, false
 		first, last := dayOf(now)-1, dayOf(now)+8
@@ -846,8 +857,9 @@ func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
 				a.plat.board(f, f.Stops[o.trip.Stops[o.stop].Stop].Station, v.sched, 90*time.Second, false) // for the runs before and after
 			}
 			if t.Weekdays == 0 && until < now.Unix()-keepFinished {
-				gone = true // the next check deletes it
-				break
+				if gone = true; t.Chain == "" { // the next check deletes it
+					break
+				}
 			}
 			if t.Weekdays != 0 && until < now.Unix()-120 {
 				continue
@@ -866,17 +878,30 @@ func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
 			soon = append(soon, d)
 			j.Next = d
 			j.Arrive, j.Stops = v.ride(f, o.trip)
-			if n := now.Unix(); !j.Ended && v.est < n+90*60 && v.est > n-15*60 {
+			ahead := int64(90 * 60)
+			if t.Chain != "" { // any ride of a journey can be changed at any time
+				ahead = 48 * 3600
+			}
+			if n := now.Unix(); !j.Ended && v.est < n+ahead && v.est > n-15*60 {
 				if j.Before, j.After, err = a.options(ctx, f, t, v, n); err != nil {
 					serverError(w, r, err)
 					return
 				}
 			}
 		}
-		if gone {
+		if gone && t.Chain == "" {
 			continue
 		}
+		if !gone {
+			going[t.Chain] = true
+		}
 		out = append(out, j)
+	}
+	out = slices.DeleteFunc(out, func(j followedJSON) bool { return j.Chain != "" && !going[j.Chain] })
+	journeys, err := a.journeys(ctx, user)
+	if err != nil {
+		serverError(w, r, err)
+		return
 	}
 	if err := a.locate(ctx, f, soon); err != nil {
 		serverError(w, r, err)
@@ -906,7 +931,7 @@ func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
 		serverError(w, r, err)
 		return
 	}
-	writeJSON(w, map[string]any{"now": now.Unix(), "feed": a.info(), "trips": out, "lines": lines, "quiet": quiet, "phones": phones, "pushKey": a.push.public})
+	writeJSON(w, map[string]any{"now": now.Unix(), "feed": a.info(), "trips": out, "journeys": journeys, "lines": lines, "quiet": quiet, "phones": phones, "pushKey": a.push.public})
 }
 
 type followOptions struct {
@@ -980,11 +1005,7 @@ func (a *App) editFollowTrip(w http.ResponseWriter, r *http.Request) {
 func (a *App) deleteFollow(table string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		which := `id=$1`
-		if table == "follow_trips" && r.URL.Query().Get("all") != "" { // the whole journey
-			which = `(id=$1 OR chain<>'' AND chain=(SELECT chain FROM follow_trips WHERE id=$1 AND user_id=$2))`
-		}
-		if _, err := a.db.Exec(r.Context(), `DELETE FROM `+table+` WHERE `+which+` AND user_id=$2`, id, userOf(r).ID); err != nil {
+		if _, err := a.db.Exec(r.Context(), `DELETE FROM `+table+` WHERE id=$1 AND user_id=$2`, id, userOf(r).ID); err != nil {
 			serverError(w, r, err)
 			return
 		}

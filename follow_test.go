@@ -193,11 +193,31 @@ func TestPushAndLines(t *testing.T) {
 			t.Errorf("change %d: %d notifications and %q, want %d and %q", i, n, is, c.want, c.is)
 		}
 	}
+	// The rides stay together until the last one is over.
+	if _, err := db.Exec(ctx, `INSERT INTO journeys VALUES ('c',$1,'A','s:1','B','s:2',0,0), ('gone',$1,'A','s:1','B','s:2',0,0)`, user); err != nil {
+		t.Fatal(err)
+	}
+	for _, over := range []bool{false, true} {
+		list, _ := a.followTrips(ctx, `WHERE user_id=$1`, user)
+		for _, x := range list {
+			if x.ID == one.ID || over {
+				a.forget(ctx, x)
+			}
+		}
+		if err := a.endJourneys(ctx, list); err != nil {
+			t.Fatal(err)
+		}
+		list, _ = a.followTrips(ctx, `WHERE user_id=$1`, user)
+		js, err := a.journeys(ctx, user)
+		if want := map[bool]int{false: 1}[over]; err != nil || len(js) != want || len(list) != 2*want {
+			t.Errorf("over %v: %d rides, %v, %v", over, len(list), js, err)
+		}
+	}
 	two.now = &followed{sched: start + 4200, est: start + 4200}
-	if n := changeNote(two, two, "missed", -60)("en"); n.URL != "/#/p?at=1800004260&from=s%3A8507000&to=s%3A8503000" || !strings.Contains(n.Body, "miss the IC 8 at") {
+	if n := changeNote(two, "missed", -60)("en"); n.URL != "/#/j/c" || !strings.Contains(n.Body, "miss the IC 8 at") {
 		t.Error(n)
 	}
-	if n := changeNote(two, two, "tight", 185)("fr"); !strings.HasSuffix(n.Body, ": 3 min.") {
+	if n := changeNote(two, "tight", 185)("fr"); !strings.HasSuffix(n.Body, ": 3 min.") {
 		t.Error(n)
 	}
 

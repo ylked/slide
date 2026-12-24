@@ -148,6 +148,32 @@
   </main>
 </div>
 
+<div id="journey" class="view" hidden>
+  <div class="sky" aria-hidden="true"></div>
+  <header class="top"><button class="round" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h2 class="mini" aria-hidden="true"></h2></header>
+  <div class="hero"><h1 id="j-title"></h1><p id="j-sub"></p><div class="acts"><button id="j-edit" class="pillbtn" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></svg><span></span></button></div></div>
+  <p class="notice" data-banner hidden></p>
+  <main>
+    <p id="j-status" class="hint" role="status" hidden></p>
+    <p id="j-now" class="now-card" hidden></p>
+    <div id="j-legs"></div>
+    <div id="j-end" hidden><label id="j-remind" class="card field"><span data-t="remind"></span><select id="j-lead"></select></label>
+      <button id="j-stop" class="more" data-t="stopJourney"></button></div>
+  </main>
+</div>
+
+<div id="toast" role="status" hidden></div>
+
+<dialog id="adapt" closedby="any" aria-labelledby="adapt-title">
+  <h1 id="adapt-title" tabindex="-1" autofocus data-t="adaptTitle"></h1>
+  <p id="a-why"></p>
+  <p id="a-status" class="hint" role="status" hidden></p>
+  <ol id="a-list"></ol>
+  <p id="a-arr"></p>
+  <button id="a-yes" type="button" class="primary" data-t="updateTrip"></button>
+  <div class="actions"><button id="a-only" type="button" class="text" data-t="onlyThis" hidden></button><button id="a-no" type="button" class="text" data-t="cancel"></button></div>
+</dialog>
+
 <dialog id="picker" closedby="any" aria-labelledby="picker-title">
   <div class="row"><h1 id="picker-title"></h1><button type="button" class="text" data-close data-t="cancel"></button></div>
   <input id="p-q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" aria-controls="p-results" autofocus>
