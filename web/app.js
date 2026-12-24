@@ -1304,12 +1304,13 @@ const trip = {
     this.first = hide > 1 ? hide : 0;
     $('t-before').hidden = !this.first;
     $('t-before').textContent = t('stopsBefore', { n: this.first });
+    const there = next > 0 && next < last + 1 && !d.canceled && now() >= d.stops[next].arr + (d.stops[next].arrDelay ?? d.stops[next].depDelay ?? 0);
     patch($('t-stops'), d.stops.map((s, i) => [i, () => {
       const a = el('a', '', times(s, i), el('span', 'node'),
         el('span', 'to', el('span', 'dest', s.name), s.skipped || s.platform || s.load ? el('span', 'sub',
           s.skipped ? el('strong', 'bad', t('skipped')) : s.platform && platform(s, d.mode, s.station, s.name), i >= next && !s.skipped && !d.canceled ? load(s.load) : null) : null));
       if (!demo || demo.has(s.station)) a.href = '#/s/' + encodeURIComponent(s.station);
-      const li = el('li', [train && a.firstChild.children.length > 1 && 'two', i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
+      const li = el('li', [train && a.firstChild.children.length > 1 && 'two', i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === next && there && 'here', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
       li.hidden = i < this.first;
       return li;
     }]));
@@ -1317,14 +1318,14 @@ const trip = {
     const services = SERVICES.filter(s => d.services?.includes(s));
     $('t-services').hidden = !services.length;
     $('t-services').replaceChildren(...services.map(s => el('li', '', t('s_' + s))));
-    this.drawVehicle(d, leaves, next);
+    this.drawVehicle(d, leaves, next, there);
   },
-  drawVehicle(d, leaves, next) {
+  drawVehicle(d, leaves, next, there) {
     const marker = $('marker'), card = $('t-now'), li = $('t-stops').children;
     const running = !d.canceled && next > 0 && next < d.stops.length;
     marker.hidden = !running || next - 1 < this.first;
     const s = d.stops[Math.min(next, d.stops.length - 1)];
-    const train = d.mode === 'train', arrives = s.arr + (s.arrDelay ?? s.depDelay ?? 0), there = next < d.stops.length && now() >= arrives;
+    const train = d.mode === 'train', arrives = s.arr + (s.arrDelay ?? s.depDelay ?? 0);
     const m = late(train && !there && next > 0 ? s.arrDelay ?? s.depDelay : s.depDelay ?? s.arrDelay);
     const how = m == null ? '' : m === 0 ? t('onTime') : t(m > 0 ? 'late' : 'early', { n: Math.abs(m) });
     card.hidden = d.canceled || (next === 0 && m == null);
@@ -1334,10 +1335,12 @@ const trip = {
     // Glide between two stops in proportion to the time left. This is an estimate.
     // From the dot of one station to the next, where it stays until departure.
     const part = Math.min(1, Math.max(0, (now() - leaves[next - 1]) / Math.max(1, arrives - leaves[next - 1])));
-    // The dot is between the two times of a train.
-    const dot = i => { const [a, b] = li[i].querySelector('.times').children; return li[i].offsetTop + (train && b ? (b.offsetTop - a.offsetTop) / 2 : 0); };
-    const above = $('t-before').offsetHeight, a = above + dot(next - 1), b = above + dot(next);
-    const move = `translateY(${a + (b - a) * part}px)`;
+    // Measured where the dots really are, then put on whole pixels of the screen.
+    const top = marker.parentElement.getBoundingClientRect().top;
+    const dot = i => { const n = li[i].querySelector('.node'); return n.getBoundingClientRect().top - top + parseFloat(getComputedStyle(n, '::after').top); };
+    const a = dot(next - 1), y = a + (dot(next) - a) * part, dpr = window.devicePixelRatio || 1;
+    const move = `translateY(${Math.round(y * dpr) / dpr}px)`;
+    marker.classList.toggle('here', there);
     if (this.placed) marker.style.transform = move;
     else {
       marker.style.transition = 'none';
