@@ -426,7 +426,7 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 			continue
 		}
 		if t.Mode == "train" {
-			a.plat.run(f, o.key, platformAge(v, n)) // for the next check, in half a minute
+			a.plat.run(f, o.key, platformAge(v, n), false) // for the next check, in half a minute
 		}
 		before, _ := json.Marshal(t.State)
 		ev := evaluate(t, v, n)

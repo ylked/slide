@@ -30,6 +30,7 @@ type App struct {
 	push   *Push
 	occ    occCache
 	demo   atomic.Pointer[map[string]*blob]
+	shares shares
 	dbDown atomic.Bool
 	oldKey map[string]int
 	imp    atomic.Pointer[string]
@@ -104,6 +105,9 @@ func main() {
 	if err := a.auth.loadSessions(ctx); err != nil {
 		log.Fatalf("sessions: %v", err)
 	}
+	if err := a.loadShares(ctx); err != nil {
+		log.Fatalf("shared links: %v", err)
+	}
 	a.chooseFeed(ctx, "")
 
 	var wg sync.WaitGroup
@@ -113,6 +117,7 @@ func main() {
 	}
 	start(a.updateLoop)
 	start(a.runDemo)
+	start(a.runShares)
 	if cfg.RTKey != "" {
 		start(a.rt.run)
 	} else {

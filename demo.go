@@ -114,9 +114,13 @@ func (a *App) getDemo(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not in the demo")
 		return
 	}
+	w.Header().Set("Cache-Control", "public, max-age=15") // a proxy may answer in our place
+	b.serve(w, r)
+}
+
+func (b *blob) serve(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
-	h.Set("Cache-Control", "public, max-age=15") // a proxy may answer in our place
 	h.Set("Vary", "Accept-Encoding")
 	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
 		h.Set("Content-Encoding", "gzip")

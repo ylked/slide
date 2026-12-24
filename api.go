@@ -121,6 +121,8 @@ func (a *App) routes() http.Handler {
 	}))
 	m.HandleFunc("GET /api/demo", a.getDemo)
 	m.HandleFunc("GET /api/demo/{id}", a.getDemo)
+	m.HandleFunc("GET /api/shared/{token}", a.getShared)
+	m.HandleFunc("POST /api/shares", a.withFeed(a.addShare))
 	m.HandleFunc("GET /api/stations", a.withFeed(func(w http.ResponseWriter, r *http.Request, f *Feed) {
 		lat, lon := coords(r)
 		q := r.URL.Query().Get("q")
@@ -145,7 +147,7 @@ func (a *App) routes() http.Handler {
 			writeError(w, 400, "bad trip")
 			return
 		}
-		patient(r.Context(), a.plat.run(f, k, time.Minute))
+		patient(r.Context(), a.plat.run(f, k, time.Minute, false))
 		v, err := a.trip(r.Context(), f, k)
 		if isNoRows(err) {
 			writeError(w, 404, "trip not found")
@@ -517,6 +519,10 @@ func static() http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.URL.Path
+		if strings.HasPrefix(name, "/s/") {
+			w.Header().Set("X-Robots-Tag", "noindex")
+			name = "/"
+		}
 		if name == "/" || name == "/demo" {
 			name = "/index.html"
 		}

@@ -344,7 +344,14 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 #sheet .hint { padding: .1rem 0 .8rem; }
 
 /* Demo: no account, so nothing to follow, and only the next departures are known */
-.demo :is(#home > .dock, #go-there, #t-follow, #follow-line, #station > .dock, #t-map) { display: none; }
+.demo :is(#home > .dock, #go-there, #t-follow, #follow-line, #station > .dock, #t-map, #t-share) { display: none; }
+/* Behind a shared link: a single trip, and the way to the app instead of the way back */
+.visitor { display: none; color: inherit; text-decoration: none; }
+.shared .top { min-height: calc(var(--safe-top) + 4rem); }
+.shared #journey .visitor { display: flex; }
+.shared :is(#journey [data-back], #journey .acts, #j-now, #j-end) { display: none; }
+.shared.single #trip .visitor { display: flex; }
+.shared.single #trip [data-back] { display: none; }
 #demo-note a { font-weight: 700; text-decoration: underline; white-space: nowrap; }
 
 /* Journeys */
@@ -556,3 +563,4 @@ dialog .push-card { padding: .4rem 0 .8rem; }
 .step .progress { grid-column: 1 / -1; margin: 0; }
 #j-now { padding: .95rem 1rem; margin-bottom: .8rem; }
 .step > .what { grid-column: 1 / -1; }
+.leg-acts .text { white-space: nowrap; }

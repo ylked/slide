@@ -1,5 +1,6 @@
 import { t, setLang, lang, clock, weekday, dayName, dayNames, toLocal, fromLocal } from './i18n.js';
 import { makeDemo } from './demo.js';
+import { makeShared } from './shared.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, ...kids) => {
@@ -15,7 +16,8 @@ const store = {
   set(k, v) { try { localStorage.setItem(own(k), JSON.stringify(v)); } catch { /* storage full or blocked */ } },
 };
 
-const demo = isDemo ? makeDemo(store) : null;
+const shared = location.pathname.startsWith('/s/'); // one trip, open to anyone with the link
+const demo = isDemo ? makeDemo(store) : shared ? makeShared(location.pathname.slice(3)) : null; // answers in place of the server
 
 // --- time and network -------------------------------------------------------
 
@@ -214,6 +216,22 @@ function toast(text, action) {
   if (!calm.matches) box.animate([{ opacity: 0, transform: 'translateY(1rem)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: 'ease-out' });
   clearTimeout(toastEnd);
   toastEnd = setTimeout(() => { box.hidden = true; }, action ? 8000 : 4000);
+}
+
+/** Copies the public link of some rides. It is made now, for them alone. */
+async function copyLink(legs) {
+  const made = api('/shares', { method: 'POST', body: { legs } }).then(r => `${location.origin}/s/${r.token}`);
+  try {
+    // Safari only allows copying during the tap itself, so it is handed the link before it exists.
+    if (window.ClipboardItem && navigator.clipboard?.write) await navigator.clipboard.write([new ClipboardItem({ 'text/plain': made.then(u => new Blob([u], { type: 'text/plain' })) })]);
+    else await navigator.clipboard.writeText(await made);
+  } catch (e) {
+    console.warn(e);
+    let url;
+    try { url = await made; } catch (e) { return toast(t(e.status === 409 ? 'linkMax' : 'linkFailed')); }
+    try { await navigator.clipboard.writeText(url); } catch { return void prompt(t('linkIs'), url); }
+  }
+  toast(t('linkCopied'));
 }
 
 function status(node, text) { node.textContent = text ?? ''; node.hidden = !text; }
@@ -821,7 +839,7 @@ const plan = {
       b.disabled = !!this.busy;
       acts.append(b);
     }
-    if (navigator.share) { const b = el('button', 'text', t('share')); b.dataset.share = x.id; acts.append(b); }
+    if (can) { const b = el('button', 'text', t('copyLink')); b.dataset.share = x.id; acts.append(b); }
     box.append(acts);
     return box;
   },
@@ -845,10 +863,8 @@ const plan = {
     this.busy = false;
     this.draw();
   },
-  async share(id) {
-    const x = this.trips.find(o => o.id === id);
-    const text = [`${this.title(this.from)} → ${this.title(this.to)}`, ...this.rides(x).map(l => `${clock(l.from.est)} ${l.from.name}${l.from.platform ? ` (${t(l.mode === 'train' ? 'platform' : 'stopPoint', { p: l.from.platform })})` : ''} · ${l.line} · ${clock(l.to.est)} ${l.to.name}`)].join('\n');
-    await navigator.share({ text }).catch(() => {});
+  share(id) {
+    copyLink(toRides(this.trips.find(o => o.id === id)).legs.map(({ trip, stop, alight, walk }, i) => ({ trip, stop, alight, walk: i ? walk : 0 })));
   },
   setTime(at, by = this.by) { Object.assign(this, { at, by }); this.search(); },
   swap() { [this.from, this.to] = [this.to, this.from]; this.search(); },
@@ -1259,7 +1275,7 @@ const trip = {
       status($('t-status'), d.canceled ? t('canceled') : '');
       this.draw();
     } catch (e) {
-      if (!this.data) status($('t-status'), t(e.status === 404 ? 'tripGone' : 'failed'));
+      if (!this.data) status($('t-status'), t(e.status === 404 ? shared ? 'linkGone' : 'tripGone' : 'failed'));
     }
   },
   draw() {
@@ -1339,14 +1355,7 @@ const trip = {
     const stop = Math.min(Math.max(this.from, 0), d.stops.length - 2);
     follow.open({ trip: this.ref, stop, stops: d.stops, line: d.line, to: d.to });
   },
-  async share() {
-    const d = this.data;
-    if (!d) return;
-    const s = d.stops[Math.max(this.from, 0)];
-    const m = late(s.depDelay);
-    const text = `${d.line} → ${d.to}, ${s.name}, ${clock(s.dep)}${m ? ` (${minutes(m)} min)` : ''}`;
-    await navigator.share({ text, url: location.origin + location.pathname + location.hash }).catch(() => {});
-  },
+  share() { if (this.data) copyLink([{ trip: this.ref, stop: this.from }]); },
   tick() { this.draw(); },
 };
 
@@ -1652,6 +1661,40 @@ const journey = {
 
 // --- navigation -------------------------------------------------------------
 
+// --- a shared journey ---------------------------------------------------------
+
+/** What someone with the link sees, in place of a followed journey. */
+const sharedJourney = {
+  enter() { setSky(now()); if (!this.data) status($('j-status'), t('loading')); this.refresh(); },
+  async refresh() {
+    try { this.data = await api('/shared'); } catch (e) {
+      if (!this.data) status($('j-status'), t(e.status === 404 ? 'linkGone' : 'failed'));
+      return;
+    }
+    const { legs } = this.data;
+    if (legs.length === 1) location.replace(`#/t/0${legs[0].stop < 0 ? '' : '?s=' + legs[0].stop}`); // a single ride has no steps to show
+    else this.draw();
+  },
+  tick() { this.draw(); },
+  draw() {
+    if (!this.data) return;
+    const legs = [], at = (s, sched, delay) => ({ name: s.name, station: s.station, sched, delay, est: sched + (delay ?? 0), platform: s.platform, platformChanged: s.platformChanged });
+    this.data.legs.forEach(({ stop, to, walk, trip: d }, i) => {
+      if (i) legs.push({ kind: 'change', secs: walk, stay: !walk });
+      const a = d.stops[Math.max(0, stop)], z = d.stops[to], end = at(z, z.arr, z.arrDelay);
+      legs.push({ kind: 'ride', ride: { arrive: end }, line: d.line, mode: d.mode, look: d.look, head: d.to, trip: String(i), stop, load: a.load, canceled: d.canceled || a.skipped || z.skipped, between: to - stop - 1,
+        from: at(a, a.dep, a.depDelay ?? a.arrDelay), to: end });
+    });
+    const { from } = legs[0], { to } = legs.at(-1);
+    status($('j-status'));
+    $('j-title').textContent = $('journey').querySelector('.mini').textContent = to.name;
+    $('j-sub').textContent = [t('fromX', { s: from.name }), `${dayName(from.sched, now())} ${clock(from.est)}`, t(to.est < now() - 30 ? 'arrivedT' : 'arriveAt', { t: clock(to.est) })].join(' · ');
+    const box = plan.timeline({ legs, dep: from.est }, plan.changes({ legs }), { to });
+    box.className = 'legs card';
+    patch($('j-legs'), [['legs', () => box]]);
+  },
+};
+
 const views = { home, search, station, trip, journey };
 function goTo(hash) { if (location.hash === hash) return; depth++; forward = true; location.hash = hash; }
 let current = null;
@@ -1676,7 +1719,7 @@ function route() {
 function show(back) {
   const [path, query = ''] = location.hash.slice(1).split('?');
   const [, kind, id] = path.split('/');
-  const name = kind === 's' && id ? 'station' : kind === 't' && id ? 'trip' : kind === 'j' && id && !demo ? 'journey' : kind === 'search' ? 'search' : 'home';
+  const name = shared ? kind === 't' ? 'trip' : 'journey' : kind === 's' && id ? 'station' : kind === 't' && id ? 'trip' : kind === 'j' && id && !demo ? 'journey' : kind === 'search' ? 'search' : 'home';
   if (current) scrolls.set(current.hash, scrollY);
   $('login').hidden = true;
   for (const v of Object.keys(views)) $(v).hidden = v !== name;
@@ -1814,7 +1857,6 @@ $('a-yes').addEventListener('click', () => { $('adapt').close(); journey.offer?.
 $('a-no').addEventListener('click', () => $('adapt').close());
 $('t-follow').addEventListener('click', () => trip.openFollow());
 $('t-before').addEventListener('click', () => { trip.all = true; trip.placed = false; trip.draw(); });
-$('t-share').hidden = !navigator.share;
 $('t-share').addEventListener('click', () => trip.share());
 $('follow-line').addEventListener('click', () => station.toggleLine());
 $('f-days').addEventListener('click', e => {
@@ -1924,7 +1966,11 @@ document.addEventListener('visibilitychange', () => {
 });
 addEventListener('online', () => { if (current) views[current.name].refresh(); });
 
-if (demo) {
+if (shared) {
+  document.documentElement.classList.add('demo', 'shared');
+  Object.assign(journey, sharedJourney);
+}
+if (isDemo) {
   document.documentElement.classList.add('demo');
   $('demo-note').hidden = false;
   $('near-title').dataset.t = 'demoStops';

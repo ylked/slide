@@ -58,6 +58,10 @@ CREATE TABLE IF NOT EXISTS follow_lines (
 CREATE TABLE IF NOT EXISTS sent (
   user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE, key text NOT NULL,
   at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (user_id, key));
+CREATE TABLE IF NOT EXISTS shares (
+  token text PRIMARY KEY, user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,
+  legs jsonb NOT NULL, until timestamptz NOT NULL);
+CREATE INDEX IF NOT EXISTS shares_user ON shares (user_id);
 `
 
 func openDB(ctx context.Context, url string) (*pgxpool.Pool, error) {

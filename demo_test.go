@@ -17,6 +17,7 @@ func TestAnonymousNeverReachesDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.demo.Store(&map[string]*blob{"": b, "1": b})
+	a.shares.put("ended", nil, time.Now().Add(-time.Second))
 	h := a.routes()
 	for _, c := range []struct {
 		method, path string
@@ -24,6 +25,7 @@ func TestAnonymousNeverReachesDatabase(t *testing.T) {
 	}{
 		{"GET", "/", 200}, {"GET", "/demo", 200}, {"GET", "/robots.txt", 200}, {"GET", "/healthz", 200},
 		{"GET", "/api/demo", 200}, {"GET", "/api/demo/1", 200}, {"GET", "/api/demo/1?x=y", 200}, {"GET", "/api/demo/2", 404},
+		{"GET", "/s/made-up", 200}, {"GET", "/api/shared/made-up", 404}, {"GET", "/api/shared/ended", 404}, {"POST", "/api/shares", 401},
 		{"GET", "/api/me", 401}, {"GET", "/api/stations?q=bern", 401}, {"GET", "/api/nearby?lat=46&lon=7", 401},
 		{"GET", "/api/stations/1", 401}, {"GET", "/api/stations/1/departures", 401}, {"GET", "/api/trips/1-1", 401},
 		{"GET", "/api/map/styles/x.json", 401}, {"GET", "/api/walk", 401}, {"GET", "/api/stations/1/platforms", 401}, {"GET", "/api/plan", 401}, {"POST", "/api/journeys", 401},

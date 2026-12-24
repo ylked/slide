@@ -65,8 +65,19 @@ clear and tinted looks. The browser tab uses `favicon.svg` and
 
 `/demo` shows live departures from a few stops (`demoStops` in `demo.go`) without signing in. The server prepares them
 every 30 seconds whether or not anyone is watching, and visitors only get those bytes from memory, so they add no
-database or API work. Nothing else is open without a session, and made-up session cookies are refused before reaching
+database or API work. Apart from shared links, nothing else is open without a session, and made-up session cookies are refused before reaching
 the database. `robots.txt` asks crawlers to leave the API and the sign-in alone.
+
+## Shared links
+
+"Copy link" on a trip or a planned journey makes a public address, `/s/` and 128 random bits (`share.go`). It shows
+that trip with live times to anyone who has it, and nothing about who made it or where they walk from. Trips cannot be
+reached any other way without a session: an address exists only once a signed-in user asked for it. Links are deleted
+a week after the arrival (`keepShared`), and a user can have 100 at a time.
+
+All links are known in memory, so made-up ones never reach the database, and a real one is worked out at most every
+20 seconds however many people are watching. For trains, that can include one platform request every two minutes
+around the ride, out of the half of the limit left to background work.
 
 ## How the app is laid out
 

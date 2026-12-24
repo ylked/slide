@@ -185,7 +185,7 @@ func (p *Platforms) board(f *Feed, station int32, at int64, maxAge time.Duration
 }
 
 // run asks for the platforms of one train at all its stops.
-func (p *Platforms) run(f *Feed, k tripKey, maxAge time.Duration) <-chan struct{} {
+func (p *Platforms) run(f *Feed, k tripKey, maxAge time.Duration, background bool) <-chan struct{} {
 	p.mu.RLock()
 	r, ok := p.refs[k]
 	p.mu.RUnlock()
@@ -193,7 +193,7 @@ func (p *Platforms) run(f *Feed, k tripKey, maxAge time.Duration) <-chan struct{
 		return closedChan
 	}
 	id := r.Journey + "|" + r.Date
-	return p.refresh(id, maxAge, false, func(ctx context.Context) error {
+	return p.refresh(id, maxAge, background, func(ctx context.Context) error {
 		body, err := p.post(ctx, fmt.Sprintf(`<OJPTripInfoRequest><siri:RequestTimestamp>%s</siri:RequestTimestamp><JourneyRef>%s</JourneyRef><OperatingDayRef>%s</OperatingDayRef><Params><IncludeCalls>true</IncludeCalls><IncludeService>true</IncludeService><UseRealtimeData>full</UseRealtimeData></Params></OJPTripInfoRequest>`,
 			ojpTime(time.Now()), escape(r.Journey), escape(r.Date)))
 		if err != nil {
