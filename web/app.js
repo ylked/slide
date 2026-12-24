@@ -1332,11 +1332,12 @@ const trip = {
       how && el('span', m > 0 ? 'bad' : 'good', how));
     if (marker.hidden) { this.placed = false; return; }
     // Glide between two stops in proportion to the time left. This is an estimate.
-    // It follows the times beside it: a train waits between its arrival and its departure.
-    const part = (from, to) => Math.min(1, Math.max(0, (now() - from) / Math.max(1, to - from)));
-    const wait = i => { const [a, b] = li[i].querySelector('.times').children; return train && b ? b.offsetTop - a.offsetTop : 0; };
-    const above = $('t-before').offsetHeight, a = above + li[next - 1].offsetTop + wait(next - 1), b = above + li[next].offsetTop;
-    const move = `translateY(${there ? b + wait(next) * part(arrives, leaves[next]) : a + (b - a) * part(leaves[next - 1], arrives)}px)`;
+    // From the dot of one station to the next, where it stays until departure.
+    const part = Math.min(1, Math.max(0, (now() - leaves[next - 1]) / Math.max(1, arrives - leaves[next - 1])));
+    // The dot is between the two times of a train.
+    const dot = i => { const [a, b] = li[i].querySelector('.times').children; return li[i].offsetTop + (train && b ? (b.offsetTop - a.offsetTop) / 2 : 0); };
+    const above = $('t-before').offsetHeight, a = above + dot(next - 1), b = above + dot(next);
+    const move = `translateY(${a + (b - a) * part}px)`;
     if (this.placed) marker.style.transform = move;
     else {
       marker.style.transition = 'none';

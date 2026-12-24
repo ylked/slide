@@ -244,14 +244,13 @@ main > .hint, section > .hint, .hint.over { color: #fff; }
 /* Trains: arrival over departure, with the delays in a column of their own */
 .both .route { --times: 4.9rem; }
 .both .times > span { display: grid; grid-template-columns: 2.8rem 1fr; column-gap: .2rem; align-items: baseline; line-height: 1.35; }
-.both .route a { min-height: 4.1rem; }
 .both .times { padding-top: .65rem; }
-.both .two .node::after { height: 2.3rem; border-radius: .5rem; } /* from one time to the other */
+.both .two .node::after { top: 2rem; } /* between the two times */
 .both .times strong { font-size: .82rem; text-align: left; }
 .route .to { padding: .7rem 0; }
 .route .node { position: relative; }
 .route .node::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: .42rem; translate: -50%; background: var(--line); }
-.route .node::after { content: ""; position: absolute; left: 50%; top: .85rem; width: .95rem; height: .95rem; translate: -50%; border-radius: 50%; background: var(--card); border: .22rem solid var(--line); }
+.route .node::after { content: ""; position: absolute; left: 50%; top: 1.325rem; width: .95rem; height: .95rem; translate: -50% -50%; border-radius: 50%; background: var(--card); border: .22rem solid var(--line); } /* its centre is level with the time, and with #marker */
 .route li:first-child .node::before { top: 1.3rem; border-radius: 1rem 1rem 0 0; }
 .route li:last-child .node::before { bottom: auto; height: 1.3rem; }
 .route .done { color: var(--quiet); }
