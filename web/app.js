@@ -1478,6 +1478,7 @@ const journey = {
     this.draw();
     follow.refresh();
   },
+  share() { copyLink(this.get(this.chain).rides.map((f, i) => ({ trip: f.next.trip, stop: f.next.stop, alight: f.alight, walk: i ? f.walk ?? 0 : 0 }))); },
   refresh() { follow.refresh(); },
   tick() { this.draw(); },
   draw() {
@@ -1491,6 +1492,7 @@ const journey = {
     const box = plan.timeline(j.plan, j.changes, { to: { name: j.to.name }, ends: { from: j.from.at, to: j.to.at }, after: l => this.shift(j, j.rides.indexOf(l.ride)), change: c => this.fix(j, c) });
     box.className = 'legs card';
     patch($('j-legs'), [['legs', () => box]]);
+    $('j-share').hidden = !j.rides.length;
     $('j-edit').hidden = j.over || !j.rides.length;
     $('j-edit').setAttribute('aria-pressed', this.editing);
     $('j-edit').lastElementChild.textContent = t(this.editing ? 'done' : 'editTrip');
@@ -1685,7 +1687,7 @@ const sharedJourney = {
     if (token !== this.token) Object.assign(this, { token, data: null, plan: null, busy: false });
     if (!this.data) {
       $('j-title').textContent = $('j-sub').textContent = '';
-      $('j-legs').hidden = $('j-follow').hidden = $('j-map').hidden = true;
+      $('j-legs').hidden = $('j-follow').hidden = $('j-map').hidden = $('j-share').hidden = true;
       status($('j-status'), t('loading'));
     }
     this.refresh();
@@ -1726,7 +1728,7 @@ const sharedJourney = {
     $('j-sub').textContent = [t('fromX', { s: from.name }), `${dayName(from.sched, now())} ${clock(from.est)}`, t(over ? 'arrivedT' : 'arriveAt', { t: clock(to.est) })].join(' · ');
     const box = plan.timeline(this.plan, plan.changes(this.plan), { to });
     box.className = 'legs card';
-    $('j-legs').hidden = $('j-map').hidden = false;
+    $('j-legs').hidden = $('j-map').hidden = $('j-share').hidden = false;
     $('j-follow').hidden = over;
     $('j-follow').disabled = this.busy;
     patch($('j-legs'), [['legs', () => box]]);
@@ -1737,8 +1739,10 @@ const sharedJourney = {
   followed() {
     const has = (chain, ref) => follow.trips.find(f => f.chain && (!chain || f.chain === chain) && f.next?.trip === ref)?.chain;
     const [first, ...others] = this.data.legs, chain = has(null, first.ref);
+    if (!others.length) { const f = follow.trips.find(f => f.next?.trip === first.ref); return f && (f.chain || 'f' + f.id); }
     return chain && others.every(l => has(chain, l.ref)) ? chain : null;
   },
+  share() { copyLink(this.data.legs.map(l => ({ trip: l.ref, stop: l.stop, alight: l.alight ? l.trip.stops[l.to].station : '', walk: l.walk }))); },
   async follow() {
     if (this.busy || !this.plan) return;
     const r = toRides(this.plan), { legs } = this.plan, end = p => ({ name: p.name, at: 's:' + p.station });
@@ -1910,6 +1914,7 @@ $('j-legs').addEventListener('click', e => {
 });
 $('j-lead').addEventListener('change', e => { e.target.blur(); journey.setLead(+e.target.value); });
 $('j-follow').addEventListener('click', () => sharedJourney.follow());
+$('j-share').addEventListener('click', () => views.journey.share());
 $('j-edit').addEventListener('click', () => { journey.editing = !journey.editing; journey.draw(); });
 $('j-stop').addEventListener('click', () => journey.stop());
 $('j-more').addEventListener('click', () => follow.edit(+journey.chain.slice(1)).catch(console.warn));

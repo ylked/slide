@@ -551,7 +551,7 @@ dialog .push-card { padding: .4rem 0 .8rem; }
 .chip.bell svg { width: 1.2rem; }
 .chip.bell[aria-pressed=true] { box-shadow: none; background: light-dark(#2f45d8, #4a5cf0); color: #fff; }
 .pillbtn.main { background: #fff; color: #10121f; }
-#t-share { padding: 0 .75rem; }
+#t-share, #j-share { padding: 0 .75rem; }
 #t-before { display: block; width: calc(100% - 2rem); margin: 0 1rem; min-height: 2.75rem; padding-left: 6.3rem; margin-left: 0; text-align: start; color: var(--accent); font-weight: 600; font-size: .93rem; }
 
 /* Followed trips: one card and one page, however many rides */
