@@ -348,6 +348,10 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 #journey:not(.offer) #j-follow, .offer :is(#j-edit, #j-now, #j-end) { display: none; }
 /* Behind a shared link: a single trip, and the way to the app instead of the way back */
 .visitor { display: none; color: inherit; text-decoration: none; }
+/* Next to the title that comes in on scrolling, which takes the place of the name */
+.brand.visitor { position: static; flex: none; }
+.scrolled .brand.visitor span { display: none; }
+.sign-in { flex: none; padding: 0 1rem; }
 .shared .top { min-height: calc(var(--safe-top) + 4rem); }
 .shared #journey .visitor { display: flex; }
 .shared :is(#journey [data-back], #journey .acts) { display: none; }
