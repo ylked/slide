@@ -1285,6 +1285,16 @@ const trip = {
       if (m) box.append(el('strong', m > 0 ? 'bad' : 'good', clock(s + delay)));
       return box;
     };
+    // Trains wait at stations, so both times matter: arrival first, then departure, unless they are the same.
+    const train = d.mode === 'train';
+    $('trip').classList.toggle('both', train);
+    const row = (key, s, delay) => { const m = late(delay); return el('span', '', el('span', 'sr', t(key)), el('time', '', clock(s)), m ? el('strong', m > 0 ? 'bad' : 'good', minutes(m) + '′') : null); };
+    const times = (s, i) => {
+      const leaving = s.depDelay ?? s.arrDelay;
+      if (!train) return i === last ? time(s.arr, s.arrDelay) : time(s.dep, leaving);
+      const same = clock(s.arr) === clock(s.dep) && (late(s.arrDelay) ?? 0) === (late(leaving) ?? 0);
+      return el('span', 'times', i > 0 && (i === last || !same) ? row('arrival', s.arr, s.arrDelay) : null, i < last ? row('departure', s.dep, leaving) : null);
+    };
     // Position follows predictions: Switzerland does not publish vehicle positions.
     const leaves = d.stops.map((s, i) => i === last ? s.arr + (s.arrDelay ?? 0) : s.dep + (s.depDelay ?? s.arrDelay ?? 0));
     let next = leaves.findIndex(x => x > now());
@@ -1295,8 +1305,7 @@ const trip = {
     $('t-before').hidden = !this.first;
     $('t-before').textContent = t('stopsBefore', { n: this.first });
     patch($('t-stops'), d.stops.map((s, i) => [i, () => {
-      const useArr = i === last;
-      const a = el('a', '', time(useArr ? s.arr : s.dep, useArr ? s.arrDelay : s.depDelay ?? s.arrDelay), el('span', 'node'),
+      const a = el('a', '', times(s, i), el('span', 'node'),
         el('span', 'to', el('span', 'dest', s.name), s.skipped || s.platform || s.load ? el('span', 'sub',
           s.skipped ? el('strong', 'bad', t('skipped')) : s.platform && platform(s, d.mode, s.station, s.name), i >= next && !s.skipped && !d.canceled ? load(s.load) : null) : null));
       if (!demo || demo.has(s.station)) a.href = '#/s/' + encodeURIComponent(s.station);
