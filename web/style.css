@@ -244,6 +244,9 @@ main > .hint, section > .hint, .hint.over { color: #fff; }
 /* Trains: arrival over departure, with the delays in a column of their own */
 .both .route { --times: 4.9rem; }
 .both .times > span { display: grid; grid-template-columns: 2.8rem 1fr; column-gap: .2rem; align-items: baseline; line-height: 1.35; }
+.both .route a { min-height: 4.1rem; }
+.both .times { padding-top: .65rem; }
+.both .two .node::after { height: 2.3rem; border-radius: .5rem; } /* from one time to the other */
 .both .times strong { font-size: .82rem; text-align: left; }
 .route .to { padding: .7rem 0; }
 .route .node { position: relative; }

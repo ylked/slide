@@ -1309,7 +1309,7 @@ const trip = {
         el('span', 'to', el('span', 'dest', s.name), s.skipped || s.platform || s.load ? el('span', 'sub',
           s.skipped ? el('strong', 'bad', t('skipped')) : s.platform && platform(s, d.mode, s.station, s.name), i >= next && !s.skipped && !d.canceled ? load(s.load) : null) : null));
       if (!demo || demo.has(s.station)) a.href = '#/s/' + encodeURIComponent(s.station);
-      const li = el('li', [i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
+      const li = el('li', [train && a.firstChild.children.length > 1 && 'two', i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
       li.hidden = i < this.first;
       return li;
     }]));
@@ -1324,17 +1324,19 @@ const trip = {
     const running = !d.canceled && next > 0 && next < d.stops.length;
     marker.hidden = !running || next - 1 < this.first;
     const s = d.stops[Math.min(next, d.stops.length - 1)];
-    const m = late(s.depDelay ?? s.arrDelay);
+    const train = d.mode === 'train', arrives = s.arr + (s.arrDelay ?? s.depDelay ?? 0), there = next < d.stops.length && now() >= arrives;
+    const m = late(train && !there && next > 0 ? s.arrDelay ?? s.depDelay : s.depDelay ?? s.arrDelay);
     const how = m == null ? '' : m === 0 ? t('onTime') : t(m > 0 ? 'late' : 'early', { n: Math.abs(m) });
     card.hidden = d.canceled || (next === 0 && m == null);
-    card.replaceChildren(el('strong', '', next === d.stops.length ? t('arrived') : next === 0 ? t('waiting', { s: d.stops[0].name }) : t('towards', { s: s.name })),
+    card.replaceChildren(el('strong', '', next === d.stops.length ? t('arrived') : next === 0 ? t('waiting', { s: s.name }) : there ? t('standing', { s: s.name }) : t('towards', { s: s.name })),
       how && el('span', m > 0 ? 'bad' : 'good', how));
     if (marker.hidden) { this.placed = false; return; }
     // Glide between two stops in proportion to the time left. This is an estimate.
-    const arrives = s.arr + (s.arrDelay ?? s.depDelay ?? 0);
-    const part = Math.min(1, Math.max(0, (now() - leaves[next - 1]) / Math.max(1, arrives - leaves[next - 1])));
-    const above = $('t-before').offsetHeight, a = above + li[next - 1].offsetTop, b = above + li[next].offsetTop;
-    const move = `translateY(${a + (b - a) * part}px)`;
+    // It follows the times beside it: a train waits between its arrival and its departure.
+    const part = (from, to) => Math.min(1, Math.max(0, (now() - from) / Math.max(1, to - from)));
+    const wait = i => { const [a, b] = li[i].querySelector('.times').children; return train && b ? b.offsetTop - a.offsetTop : 0; };
+    const above = $('t-before').offsetHeight, a = above + li[next - 1].offsetTop + wait(next - 1), b = above + li[next].offsetTop;
+    const move = `translateY(${there ? b + wait(next) * part(arrives, leaves[next]) : a + (b - a) * part(leaves[next - 1], arrives)}px)`;
     if (this.placed) marker.style.transform = move;
     else {
       marker.style.transition = 'none';
