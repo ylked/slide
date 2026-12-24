@@ -114,12 +114,23 @@ function unwatch() {
 
 const words = s => s.name ?? t(`w_${s.kind}${s.kind === 'lift' ? '' : s.up ? '_up' : '_down'}`);
 
+function apple(lat, lon) {
+  $('map-out').hidden = false;
+  $('map-out').href = `https://maps.apple.com/?daddr=${lat},${lon}&dirflg=w`;
+}
+
 /** A way on foot. from and to are places as the server knows them, or "me". */
 async function walk(v) {
   if (v.from === 'me') {
     $('map-sub').textContent = t('locating');
     try { await watch(); } catch (e) { if (view === v) $('map-sub').textContent = t(e.code === 1 ? 'locationDenied' : 'locationFailed'); return; }
     if (view !== v) return;
+  }
+  const goal = v.pins?.[0];
+  if (v.from === 'me' && goal) {
+    // From another town, only the place itself is of interest.
+    const far = new L.LngLat(me.lon, me.lat).distanceTo(new L.LngLat(goal.lon, goal.lat));
+    if (far > 5000) { $('map-sub').textContent = [v.note, t('farAway', { n: Math.round(far / 1000) })].filter(Boolean).join(' '); return; }
   }
   const from = v.from === 'me' ? `g:${me.lat.toFixed(4)},${me.lon.toFixed(4)}` : v.from;
   $('map-sub').textContent = t('loading');
@@ -134,8 +145,8 @@ async function walk(v) {
   pin({ lat: b[0], lon: b[1], text: v.toText, cls: 'end' });
   $('map-sub').textContent = near ? t('samePlace') : known ? `${Math.max(1, Math.round(r.secs / 60))} min · ${r.meters < 1000 ? r.meters + ' m' : (r.meters / 1000).toFixed(1) + ' km'}` : t('wayUnknown');
   $('map-steps').replaceChildren(...(r.steps ?? []).slice(0, 8).map(s => { const li = document.createElement('li'); li.textContent = words(s); return li; }));
-  $('map-out').hidden = false;
-  $('map-out').href = `https://maps.apple.com/?daddr=${b[0]},${b[1]}&dirflg=w`;
+  if (v.note) $('map-sub').textContent = `${v.note} ${$('map-sub').textContent}`;
+  apple(...b);
   fit();
 }
 
@@ -159,6 +170,7 @@ export async function open(what, tools) {
   // At a large station, a list finds a platform faster than the map.
   if (view.list) $('map-steps').replaceChildren(...view.pins.map(p => { const li = document.createElement('li'), b = document.createElement('button'); b.textContent = p.name ?? p.text; b.addEventListener('click', p.tap); li.append(b); return li; }));
   $('map-steps').classList.toggle('choice', !!view.list);
+  if (view.to && view.pins?.length) apple(view.pins[0].lat, view.pins[0].lon);
   fit();
   if (view.to) await walk(view);
 }

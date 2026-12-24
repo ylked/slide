@@ -125,15 +125,26 @@ function delayTag(d) {
   return el('strong', m > 0 ? 'bad' : 'good', minutes(m) + '′');
 }
 
+/** The platform, which opens the map there if the station is known. */
+function platform(p, mode, station, name) {
+  const cls = p.platformChanged ? 'plat changed' : 'plat', text = t(mode === 'train' ? 'platform' : 'stopPoint', { p: p.platform });
+  if (!station || demo) return el('span', cls, text);
+  const b = el('button', cls + ' spot', icon(PATHS.pin), text);
+  b.type = 'button';
+  b.setAttribute('aria-label', `${text}, ${t('map')}`);
+  b.dataset.spot = JSON.stringify({ station, name, platform: p.platform, text });
+  return b;
+}
+
 /** mode: "live" counts down, "clock" shows times, "past" shows when it left */
-function departureRow(d, mode, here) {
+function departureRow(d, mode, here, station) {
   const off = d.status === 'canceled' || d.status === 'skipped';
   const a = el('a', 'dep' + (off ? ' off' : '') + (mode === 'past' ? ' past' : ''));
   a.href = `#/t/${d.trip}?s=${d.stop}`;
   const sub = el('span', 'sub');
   if (d.headway) sub.append(t('every', { n: Math.round(d.headway / 60) }));
   else sub.append(el('time', 'planned', clock(d.sched)), ' ', delayTag(d));
-  if (d.platform) sub.append(el('span', d.platformChanged ? 'plat changed' : 'plat', t(d.mode === 'train' ? 'platform' : 'stopPoint', { p: d.platform })));
+  if (d.platform) sub.append(platform(d, d.mode, station, here || d.to));
   if (d.status === 'added') sub.append(el('span', 'plat', t('added')));
   if (d.load && mode !== 'past' && !off) sub.append(load(d.load));
   if (d.alert) sub.append(el('strong', 'note', t('message')));
@@ -263,6 +274,7 @@ function setSky(s) {
 const weekdayIndex = s => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'Europe/Zurich' }).format(s * 1000));
 const TABS = ['favs', 'near', 'plan', 'follow'];
 const PATHS = {
+  pin: '<path d="M12 21c4.500-5 7-8.300 7-11.500a7 7 0 0 0-14 0c0 3.200 2.500 6.500 7 11.500z"/><circle cx="12" cy="9.500" r="2.300"/>',
   map: '<path d="m3.500 6.500 5.500-2 6 2 5.500-2v13l-5.500 2-6-2-5.500 2zM9 4.500v13m6-11v13"/>',
   route: '<circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/>',
   warn: '<path d="M12 4 2.800 19.500h18.400zM12 10v4.500m0 2.300v.200"/>',
@@ -339,7 +351,7 @@ const home = {
         return a;
       })));
       if (first.vehicle) li.append(el('p', 'vehicle', vehicleText(first.vehicle, f.name)));
-    } else li.append(...next.map(d => departureRow(d, 'live', f.name)));
+    } else li.append(...next.map(d => departureRow(d, 'live', f.name, f.station)));
     return li;
   },
   async tool(act, id) {
@@ -468,7 +480,7 @@ const follow = {
     const riding = !off && f.arrive && d.est < now() - 30;
     if (f.ended || riding) this.ride(li, f, off);
     else {
-      const row = departureRow(d, d.est - now() < 5400 ? 'live' : 'clock', f.name);
+      const row = departureRow(d, d.est - now() < 5400 ? 'live' : 'clock', f.name, f.station);
       row.querySelector('.to').insertBefore(el('span', 'fav-line', f.name), row.querySelector('.sub'));
       li.append(row);
       if (f.arrive && !f.arrive.terminus && !off) {
@@ -486,7 +498,7 @@ const follow = {
   ride(li, f, off) {
     const d = f.next, a = f.arrive;
     const row = departureRow({ ...d, to: a.name, sched: a.sched, est: a.est, delay: a.delay, platform: a.platform, platformChanged: a.platformChanged,
-      status: off ? d.status : a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live', vehicle: null }, f.ended ? 'clock' : 'live', '');
+      status: off ? d.status : a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live', vehicle: null }, f.ended ? 'clock' : 'live', '', f.alight);
     row.querySelector('.to').prepend(el('span', 'fav-line', t(f.ended ? 'arrivedAt' : a.terminus ? 'terminus' : 'arrivingAt')));
     const big = row.querySelector('.big');
     if (!big.matches('.clock, .struck')) { // from an hour on, it is the time of arrival already
@@ -664,6 +676,11 @@ const maps = {
     return { title: j.to.name, sub: rides.length > 1 ? t('tapChange') : '', lines, pins };
   },
   stop: s => ({ title: s.name, from: 'me', to: 's:' + s.id, toText: nearName(s.name), go: s.id, pins: [{ lat: s.lat, lon: s.lon, text: nearName(s.name), cls: 'end' }] }),
+  /** Where one platform is. */
+  async platform({ station, name, platform, text }) {
+    const s = await api(`/stations/${encodeURIComponent(station)}/platforms?platform=${encodeURIComponent(platform)}`);
+    return { title: `${name}, ${text}`, note: s.platform ? '' : t('platformUnknown'), from: 'me', to: `s:${station}@${platform}`, toText: s.platform ? text : nearName(name), pins: [{ lat: s.lat, lon: s.lon, text: s.platform ? text : nearName(name), cls: 'end' }] };
+  },
   /** All stops around, the closest first. */
   around(list, pos) {
     const back = () => this.open(this.around(list, pos));
@@ -676,14 +693,14 @@ const maps = {
     const back = () => this.open(this.station(info)), to = 's:' + info.id;
     if (list.length < 2) return { title: info.name, from: 'me', to: list.length ? `${to}@${list[0].platform}` : to, toText: nearName(info.name), pins: [{ lat: info.lat, lon: info.lon, text: nearName(info.name), cls: 'end' }] };
     return { title: info.name, sub: t('tapPlatform'), list: true, pins: list.sort((a, b) => a.platform.localeCompare(b.platform, 'en', { numeric: true })).map(p => ({ ...p, text: p.platform, cls: 'small',
-      tap: () => this.open({ title: `${nearName(info.name)}, ${t(mode === 'train' ? 'platform' : 'stopPoint', { p: p.platform })}`, from: 'me', to: `${to}@${p.platform}`, toText: p.platform, back }) })) };
+      tap: () => this.open({ title: `${nearName(info.name)}, ${t(mode === 'train' ? 'platform' : 'stopPoint', { p: p.platform })}`, from: 'me', to: `${to}@${p.platform}`, toText: p.platform, pins: [{ lat: p.lat, lon: p.lon, text: p.platform, cls: 'end' }], back }) })) };
   },
   /** Where a vehicle goes, with the way to the stop it is taken at. */
   trip(d, from) {
     const s = d.stops[Math.max(0, from)], last = d.stops.at(-1), back = () => this.open(this.trip(d, from));
     const name = this.label(s, d.mode);
     return { title: `${d.line} → ${d.to}`, sub: t('tapStop'), lines: [{ points: d.stops.map(x => [x.lat, x.lon]), color: this.colour(d.look) }], pins: [
-      { lat: s.lat, lon: s.lon, text: `${clock(s.dep + (s.depDelay ?? 0))} ${nearName(s.name)}`, cls: 'start', tap: () => this.open({ title: [s.name, s.platform && name].filter(Boolean).join(', '), from: 'me', to: this.ref(s), toText: name, back }) },
+      { lat: s.lat, lon: s.lon, text: `${clock(s.dep + (s.depDelay ?? 0))} ${nearName(s.name)}`, cls: 'start', tap: () => this.open({ title: [s.name, s.platform && name].filter(Boolean).join(', '), from: 'me', to: this.ref(s), toText: name, pins: [{ lat: s.lat, lon: s.lon, text: name, cls: 'end' }], back }) },
       { lat: last.lat, lon: last.lon, text: nearName(last.name), cls: 'end' }] };
   },
 };
@@ -787,7 +804,7 @@ const plan = {
     const m = late(p.delay);
     return el('span', 'at ' + cls, el('time', '', clock(p.sched)), m ? el('strong', m > 0 ? 'bad' : 'good', minutes(m) + '′') : null);
   },
-  plat: (p, mode) => p.platform ? el('span', p.platformChanged ? 'plat changed' : 'plat', t(mode === 'train' ? 'platform' : 'stopPoint', { p: p.platform })) : null,
+  plat: (p, mode) => p.platform ? platform(p, mode) : null,
   rides: x => x.legs.filter(l => l.kind === 'ride'),
   followed(x) { const r = this.rides(x); return r.length && follow.trips.find(f => f.chain && f.next?.trip === r[0].trip); },
   /** What happens between two rides: how long there is, and how long it takes. */
@@ -830,7 +847,7 @@ const plan = {
   /** The steps of a journey, planned or followed. */
   timeline(x, ch, { to, ends, after, change }) {
     const box = el('div', 'legs');
-    const spot = (p, l, side) => el('div', 'leg-stop', this.when(p), el('span', 'dest', p.name), this.plat(p, l.mode), side && el('span', 'side', t('side_' + side)));
+    const spot = (p, l, side) => el('div', 'leg-stop', this.when(p), el('span', 'dest', p.name), p.platform && platform(p, l.mode, p.station, p.name), side && el('span', 'side', t('side_' + side)));
     x.legs.forEach((l, i) => {
       if (l.kind === 'ride') {
         const c = ch.find(c => c.to === l);
@@ -1113,7 +1130,7 @@ const station = {
     const mode = this.at ? 'clock' : 'live';
     patch($('groups'), !this.loaded ? skeleton(6) : [...by].map(([k, list]) => [k, () => {
       const rest = list.slice(1, 4).map(d => el('time', d.status === 'canceled' ? 'struck' : '', clock(d.est)));
-      const li = el('li', 'card', departureRow(list[0], mode, $('s-name').textContent));
+      const li = el('li', 'card', departureRow(list[0], mode, $('s-name').textContent, this.id));
       if (rest.length) li.append(el('p', 'then', t('then'), ...rest));
       return li;
     }]));
@@ -1132,7 +1149,7 @@ const station = {
       const go = !told && mode === 'live' && d.status !== 'canceled' && d.status !== 'skipped' && spare >= 0 && spare <= 20;
       if (go) told = true;
       rows.push([d.id, () => {
-        const row = departureRow(d, mode, $('s-name').textContent);
+        const row = departureRow(d, mode, $('s-name').textContent, this.id);
         if (go) row.querySelector('.sub').append(el('strong', 'go', spare ? t('leaveIn', { n: spare }) : t('leaveNow')));
         return el('li', '', row);
       }]);
@@ -1322,7 +1339,7 @@ const trip = {
       const useArr = i === last;
       const a = el('a', '', time(useArr ? s.arr : s.dep, useArr ? s.arrDelay : s.depDelay ?? s.arrDelay), el('span', 'node'),
         el('span', 'to', el('span', 'dest', s.name), s.skipped || s.platform || s.load ? el('span', 'sub',
-          s.skipped ? el('strong', 'bad', t('skipped')) : s.platform && el('span', s.platformChanged ? 'plat changed' : 'plat', t(d.mode === 'train' ? 'platform' : 'stopPoint', { p: s.platform })), i >= next && !s.skipped && !d.canceled ? load(s.load) : null) : null));
+          s.skipped ? el('strong', 'bad', t('skipped')) : s.platform && platform(s, d.mode, s.station, s.name), i >= next && !s.skipped && !d.canceled ? load(s.load) : null) : null));
       if (!demo || demo.has(s.station)) a.href = '#/s/' + encodeURIComponent(s.station);
       return el('li', [i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
     }]));
@@ -1464,7 +1481,7 @@ const journey = {
     const f = j.rides[j.now], d = f.next;
     if (this.left(f)) follow.ride(li, f, false);
     else {
-      const row = departureRow(d, d.est - now() < 5400 ? 'live' : 'clock', f.name);
+      const row = departureRow(d, d.est - now() < 5400 ? 'live' : 'clock', f.name, f.station);
       row.querySelector('.to').insertBefore(el('span', 'fav-line', f.name), row.querySelector('.sub'));
       li.append(row);
     }
@@ -1724,6 +1741,14 @@ let nativeSwipe = false;
 let navigatingBack = false;
 addEventListener('popstate', e => { navigatingBack = !forward; forward = false; nativeSwipe = !!e.hasUAVisualTransition; });
 let forward = false;
+// Platforms are inside rows that lead elsewhere, so they come before every other handler.
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-spot]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  maps.open(maps.platform(JSON.parse(b.dataset.spot)));
+}, true);
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href^="#"]');
   if (a) { depth++; forward = a.hash !== location.hash; }

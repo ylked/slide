@@ -40,6 +40,9 @@ func TestParseWalk(t *testing.T) {
 func TestSpots(t *testing.T) {
 	f := &Feed{stationByID: map[string]int32{"1": 0}, Stations: []Station{{ID: "1", Lat: 47, Lon: 7, stops: []int32{0, 1, 2, 3, 4}}},
 		Stops: []Stop{{Lat: 47, Lon: 7}, {Platform: "5A-C", Lat: 47.1, Lon: 7}, {Platform: "5", Lat: 47.1, Lon: 7}, {Platform: "30", Lat: 47, Lon: 7}, {Platform: "13", Lat: 47.2, Lon: 7}}}
+	if s := f.spotOf(0, "nowhere"); s.Platform != "" {
+		t.Errorf("unknown platform: %+v", s)
+	}
 	if p := f.platforms(0); len(p) != 2 || p[0].Platform != "5" || p[1].Platform != "13" {
 		t.Error(p)
 	}
@@ -99,5 +102,16 @@ func TestTiles(t *testing.T) {
 	}
 	if x.size > keptMap || x.cached("19") == nil || x.cached("0") != nil || len(x.m) != x.order.Len() {
 		t.Error(x.size, len(x.m))
+	}
+}
+
+func TestSameTrack(t *testing.T) {
+	for _, x := range []struct {
+		a, b string
+		want bool
+	}{{"41/42", "42", true}, {"41/42", "41", true}, {"7", "7A-B", true}, {"4", "42", false}, {"A", "B", false}, {"41/42", "43/44", false}} {
+		if got := sameTrack(x.a, x.b); got != x.want {
+			t.Errorf("%s and %s: %v", x.a, x.b, got)
+		}
 	}
 }

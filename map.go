@@ -201,6 +201,18 @@ func (f *Feed) platforms(station int32) []spot {
 
 var trackRe = regexp.MustCompile(`^\d+`)
 
+// sameTrack also knows other sectors of a platform, and that 42 is at 41/42.
+func sameTrack(a, b string) bool {
+	for x := range strings.SplitSeq(a, "/") {
+		for y := range strings.SplitSeq(b, "/") {
+			if t := trackRe.FindString(x); t != "" && t == trackRe.FindString(y) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // spotOf finds a platform, or the station itself if it is not known.
 func (f *Feed) spotOf(station int32, platform string) spot {
 	st := &f.Stations[station]
@@ -208,7 +220,6 @@ func (f *Feed) spotOf(station int32, platform string) spot {
 	if platform == "" {
 		return best
 	}
-	track := trackRe.FindString(platform)
 	for _, i := range st.stops {
 		s := &f.Stops[i]
 		if s.Lat == 0 || s.Lat == st.Lat && s.Lon == st.Lon {
@@ -217,7 +228,7 @@ func (f *Feed) spotOf(station int32, platform string) spot {
 		if s.Platform == platform {
 			return spot{s.Lat, s.Lon, platform}
 		}
-		if best.Platform == "" && track != "" && trackRe.FindString(s.Platform) == track { // another sector of it
+		if best.Platform == "" && sameTrack(s.Platform, platform) {
 			best = spot{s.Lat, s.Lon, platform}
 		}
 	}
@@ -228,6 +239,10 @@ func (a *App) getPlatforms(w http.ResponseWriter, r *http.Request, f *Feed) {
 	i, ok := f.stationByID[r.PathValue("id")]
 	if !ok {
 		writeError(w, 404, "station not found")
+		return
+	}
+	if p := r.URL.Query().Get("platform"); p != "" { // only this one; it comes without its name if nobody knows where it is
+		writeJSON(w, f.spotOf(i, p))
 		return
 	}
 	writeJSON(w, f.platforms(i))

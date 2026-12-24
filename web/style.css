@@ -491,6 +491,11 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 #adapt .actions { margin-top: .4rem; }
 
 /* Maps */
+.spot { position: relative; display: inline-flex; align-items: center; gap: .15rem; padding: 0; font: inherit; font-weight: 650; color: var(--accent); }
+.leg-stop .spot { color: var(--accent); }
+.spot.changed, .leg-stop .spot.changed { color: var(--late); }
+.spot svg { width: .95rem; flex: none; }
+.spot::after { content: ""; position: absolute; inset: -.75rem -.4rem; }
 #map { width: 100%; max-width: 44rem; height: calc(100dvh - max(1rem, env(safe-area-inset-top))); max-height: none; margin: auto auto 0; padding: 0; border-radius: 2rem 2rem 0 0; overflow: hidden; }
 #map[open] { display: flex; flex-direction: column; }
 #map header, #map footer { position: relative; z-index: 2; background: var(--card); }
