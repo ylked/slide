@@ -364,16 +364,18 @@ func (a *App) earlier(ctx context.Context, f *Feed, station int32, before int64,
 }
 
 type TripStop struct {
-	Station  string `json:"station"`
-	Name     string `json:"name"`
-	Platform string `json:"platform,omitempty"`
-	Changed  bool   `json:"platformChanged,omitempty"`
-	Arr      int64  `json:"arr"`
-	Dep      int64  `json:"dep"`
-	ArrDelay *int64 `json:"arrDelay"`
-	DepDelay *int64 `json:"depDelay"`
-	Skipped  bool   `json:"skipped,omitempty"`
-	Load     int    `json:"load,omitempty"`
+	Station  string  `json:"station"`
+	Name     string  `json:"name"`
+	Platform string  `json:"platform,omitempty"`
+	Changed  bool    `json:"platformChanged,omitempty"`
+	Arr      int64   `json:"arr"`
+	Dep      int64   `json:"dep"`
+	ArrDelay *int64  `json:"arrDelay"`
+	DepDelay *int64  `json:"depDelay"`
+	Skipped  bool    `json:"skipped,omitempty"`
+	Load     int     `json:"load,omitempty"`
+	Lat      float64 `json:"lat"`
+	Lon      float64 `json:"lon"`
 }
 
 type TripView struct {
@@ -456,6 +458,9 @@ func (a *App) trip(ctx context.Context, f *Feed, k tripKey) (*TripView, error) {
 		st := &f.Stations[f.Stops[s.Stop].Station]
 		ts := TripStop{Station: st.ID, Name: st.Name, Platform: f.Stops[s.Stop].Platform, Arr: base + int64(s.Arr), Dep: base + int64(s.Dep),
 			ArrDelay: ptr(l.arrDelay(int32(i))), DepDelay: ptr(l.depDelay(int32(i)))}
+		if ts.Lat, ts.Lon = f.Stops[s.Stop].Lat, f.Stops[s.Stop].Lon; ts.Lat == 0 {
+			ts.Lat, ts.Lon = st.Lat, st.Lon
+		}
 		if l != nil {
 			ts.Skipped = slices.Contains(l.Skip, i)
 			if p, ok := l.Plat[i]; ok {

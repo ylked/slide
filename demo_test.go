@@ -26,6 +26,7 @@ func TestAnonymousNeverReachesDatabase(t *testing.T) {
 		{"GET", "/api/demo", 200}, {"GET", "/api/demo/1", 200}, {"GET", "/api/demo/1?x=y", 200}, {"GET", "/api/demo/2", 404},
 		{"GET", "/api/me", 401}, {"GET", "/api/stations?q=bern", 401}, {"GET", "/api/nearby?lat=46&lon=7", 401},
 		{"GET", "/api/stations/1", 401}, {"GET", "/api/stations/1/departures", 401}, {"GET", "/api/trips/1-1", 401},
+		{"GET", "/api/map/styles/x.json", 401}, {"GET", "/api/walk", 401}, {"GET", "/api/stations/1/platforms", 401}, {"GET", "/api/plan", 401}, {"POST", "/api/journeys", 401},
 		{"GET", "/api/favorites", 401}, {"GET", "/api/follows", 401}, {"POST", "/api/favorites", 401}, {"POST", "/api/follows/trips", 401},
 		{"POST", "/api/follows/trips/1/switch", 401}, {"PUT", "/api/prefs", 401}, {"POST", "/api/push", 401}, {"POST", "/api/push/test", 401},
 		{"POST", "/auth/logout", 204}, {"GET", "/auth/callback?code=x&state=y", 302},

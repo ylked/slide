@@ -153,6 +153,11 @@ func (a *App) routes() http.Handler {
 			writeJSON(w, v)
 		}
 	}))
+	m.HandleFunc("GET /api/map/{path...}", a.auth.require(func(w http.ResponseWriter, r *http.Request) {
+		a.tiles.serve(w, r, a.cfg.PublicURL+"/api/map/")
+	}))
+	m.HandleFunc("GET /api/walk", a.withFeed(a.getWalk))
+	m.HandleFunc("GET /api/stations/{id}/platforms", a.withFeed(a.getPlatforms))
 	m.HandleFunc("GET /api/places", a.auth.require(a.getPlaces))
 	m.HandleFunc("GET /api/plan", a.withFeed(a.getPlan))
 	m.HandleFunc("POST /api/journeys", a.withFeed(a.saveJourney))
@@ -191,7 +196,7 @@ func (a *App) guard(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		h.Set("Permissions-Policy", "geolocation=(self)")
 		if r.Method != http.MethodGet && r.Method != http.MethodHead {
 			if r.Header.Get("Origin") != a.cfg.PublicURL {

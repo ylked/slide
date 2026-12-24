@@ -34,6 +34,9 @@ Authentik: OAuth2/OpenID provider, confidential client, redirect URI
   later; when the rest no longer fits, the app proposes a new way and asks before changing the journey. Start, destination (or the phone's
   position, to about 10 m) and typed addresses are sent to opentransportdata.swiss, without anything about
   the user; they are not logged.
+- **Maps** (`map.go`, `web/map.js`): swisstopo's light base map (no key needed) drawn by MapLibre, which is only
+  loaded when a map is opened. The server fetches and caches all map files, so phones never contact swisstopo.
+  Ways on foot come from OJP, between the coordinates that the timetable gives for each platform.
 - **On trains**: how full 2nd class is expected to be, and services on board, come with the same answers.
 - **Departures** (`departures.go`): sorted by predicted time. A late vehicle stays listed until one minute
   after its predicted departure. No vehicle positions are published in Switzerland.
@@ -92,3 +95,5 @@ The code is under the [MIT license](LICENSE). It does not cover material from ot
   non-commercial ([terms](https://digital.sbb.ch/en/foundation/brand/copyrights)).
 - `linestyles.csv`: line colors from Träwelling's [line-colors](https://github.com/Traewelling/line-colors) and
   [OpenStreetMap](https://www.openstreetmap.org/copyright) (ODbL).
+- `web/maplibre*`: [MapLibre GL JS](https://github.com/maplibre/maplibre-gl-js), BSD-3-Clause ([text](web/maplibre-license.txt)).
+- Maps shown in the app are © swisstopo.

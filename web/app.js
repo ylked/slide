@@ -619,6 +619,59 @@ const mins = s => Math.max(0, Math.floor(s / 60));
 const spell = s => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
 const ME = { me: true };
 
+// The map itself is only fetched when it is opened.
+const maps = {
+  ref: p => p.station ? `s:${p.station}${p.platform ? '@' + p.platform : ''}` : p.lat ? `g:${p.lat.toFixed(5)},${p.lon.toFixed(5)}` : null,
+  label: (p, mode) => p.platform ? t(mode === 'train' ? 'platform' : 'stopPoint', { p: p.platform }) : nearName(p.name ?? ''),
+  /** From where one gets off to where the next one leaves. */
+  change(a, b) {
+    const from = this.ref(a.to), to = this.ref(b.from);
+    return from && to && from !== to ? { from, to, fromText: this.label(a.to, a.mode), toText: this.label(b.from, b.mode), title: b.from.name } : null;
+  },
+  /** A line of text that opens a map, if there is something to show. */
+  line(cls, view, ...kids) {
+    if (!view?.from || !view.to || demo) return el('p', cls, ...kids);
+    const b = el('button', cls + ' tomap', ...kids, el('span', 'map-chip', t('map')));
+    b.dataset.map = JSON.stringify(view);
+    return b;
+  },
+  async open(view) {
+    try { (await import('./map.js')).open(await view, { api, located: !!store.get('located') }); } catch (e) { console.warn(e); toast(t('mapFailed')); }
+  },
+  colour: look => look?.bg ?? (look?.logo && !/^(s|r)(-|$)/.test(look.logo) ? '#eb0000' : '#2f45d8'),
+  /** Every ride of a journey, and where it changes. */
+  async journey(j) {
+    const rides = j.plan.legs.filter(l => l.kind === 'ride'), back = () => this.open(this.journey(j));
+    const runs = await Promise.all(rides.map(l => api('/trips/' + l.trip)));
+    const lines = [], pins = [];
+    rides.forEach((l, i) => {
+      const stops = runs[i].stops, end = stops.findIndex((s, n) => n > l.stop && s.station === l.to.station);
+      const part = stops.slice(l.stop, end < 0 ? undefined : end + 1);
+      lines.push({ points: part.map(s => [s.lat, s.lon]), color: this.colour(l.look) });
+      const way = i ? this.change(rides[i - 1], l) : null;
+      pins.push({ lat: part[0].lat, lon: part[0].lon, text: `${clock(l.from.est)} ${nearName(l.from.name)}`, cls: i ? '' : 'start', tap: way && (() => this.open({ ...way, back })) });
+      if (i === rides.length - 1) pins.push({ lat: part.at(-1).lat, lon: part.at(-1).lon, text: `${clock(l.to.est)} ${nearName(l.to.name)}`, cls: 'end' });
+    });
+    return { title: j.to.name, sub: rides.length > 1 ? t('tapChange') : '', lines, pins };
+  },
+  /** The platforms of a stop, and the way to each. */
+  async station(info) {
+    const list = await api(`/stations/${encodeURIComponent(info.id)}/platforms`), mode = info.modes?.[0];
+    const back = () => this.open(this.station(info)), to = 's:' + info.id;
+    if (list.length < 2) return { title: info.name, from: 'me', to: list.length ? `${to}@${list[0].platform}` : to, toText: nearName(info.name), pins: [{ lat: info.lat, lon: info.lon, text: nearName(info.name), cls: 'end' }] };
+    return { title: info.name, sub: t('tapPlatform'), list: true, pins: list.sort((a, b) => a.platform.localeCompare(b.platform, 'en', { numeric: true })).map(p => ({ ...p, text: p.platform, cls: 'small',
+      tap: () => this.open({ title: `${nearName(info.name)}, ${t(mode === 'train' ? 'platform' : 'stopPoint', { p: p.platform })}`, from: 'me', to: `${to}@${p.platform}`, toText: p.platform, back }) })) };
+  },
+  /** Where a vehicle goes, with the way to the stop it is taken at. */
+  trip(d, from) {
+    const s = d.stops[Math.max(0, from)], last = d.stops.at(-1), back = () => this.open(this.trip(d, from));
+    const name = this.label(s, d.mode);
+    return { title: `${d.line} → ${d.to}`, sub: t('tapStop'), lines: [{ points: d.stops.map(x => [x.lat, x.lon]), color: this.colour(d.look) }], pins: [
+      { lat: s.lat, lon: s.lon, text: `${clock(s.dep + (s.depDelay ?? 0))} ${nearName(s.name)}`, cls: 'start', tap: () => this.open({ title: [s.name, s.platform && name].filter(Boolean).join(', '), from: 'me', to: this.ref(s), toText: name, back }) },
+      { lat: last.lat, lon: last.lon, text: nearName(last.name), cls: 'end' }] };
+  },
+};
+
 const plan = {
   from: ME, to: null, at: null, by: 'dep', trips: [], open: new Set(), state: 'idle', got: 0,
 
@@ -759,16 +812,16 @@ const plan = {
     return li;
   },
   /** The steps of a journey, planned or followed. */
-  timeline(x, ch, { to, after, change }) {
+  timeline(x, ch, { to, ends, after, change }) {
     const box = el('div', 'legs');
     const spot = (p, l, side) => el('div', 'leg-stop', this.when(p), el('span', 'dest', p.name), this.plat(p, l.mode), side && el('span', 'side', t('side_' + side)));
     x.legs.forEach((l, i) => {
       if (l.kind === 'ride') {
         const c = ch.find(c => c.to === l);
         if (c) {
-          const from = x.legs.slice(0, i).findLast(o => o.kind === 'ride').to;
+          const prev = x.legs.slice(0, i).findLast(o => o.kind === 'ride'), from = prev.to;
           const moved = from.station !== l.from.station;
-          box.append(el('p', 'leg-change' + (c.state ? ' bad' : ''), icon(c.stay ? PATHS.stay : WALK), el('span', '', c.stay ? t('stay')
+          box.append(maps.line('leg-change' + (c.state ? ' bad' : ''), c.stay ? null : maps.change(prev, l), icon(c.stay ? PATHS.stay : WALK), el('span', '', c.stay ? t('stay')
             : [t(moved ? 'walkTo' : 'changeAt', { s: l.from.name }), c.state === 'missed' ? t('missedChange') : t('changeTime', { n: mins(c.left) }), c.state !== 'missed' && c.walk >= 60 && (c.state || c.walk <= c.left) && t('needs', { n: Math.ceil(c.walk / 60) })].filter(Boolean).join(' · '))), change?.(c) ?? '');
         }
         const ride = el(l.trip ? 'a' : 'div', 'leg-ride', badge(l.line, l.mode, l.look), el('span', 'to', el('span', '', '→ ' + l.head),
@@ -776,17 +829,17 @@ const plan = {
         if (l.trip) ride.href = `#/t/${l.trip}?s=${l.stop}`;
         box.append(el('div', `leg ${l.mode}${l.ride && journey.over(l.ride) ? ' gone' : ''}`, spot(l.from, l), ride, spot(l.to, l, l.side)), after?.(l) ?? '');
       } else if ((i === 0 || i === x.legs.length - 1) && l.secs >= 60) {
-        const p = i === x.legs.length - 1 ? { ...l.to, name: l.to.station ? l.to.name : this.title(to) } : l.to;
-        const a = el('a', 'leg-change', icon(WALK), el('span', '', `${i === 0 ? clock(x.dep) + ' · ' : ''}${t('walkTo', { s: p.name })} · ${mins(l.secs)} min`));
-        const at = to && !to.id && !to.me && to.lat && i ? to : p;
-        if (at.lat) { a.href = `https://maps.apple.com/?daddr=${at.lat},${at.lon}&dirflg=w`; a.target = '_blank'; a.rel = 'noopener'; }
+        const last = i > 0, name = last && !l.to.station ? this.title(to) : l.to.name;
+        const near = x.legs[last ? i - 1 : i + 1], stop = last ? near.to : near.from;
+        const a = maps.line('leg-change', { from: last ? maps.ref(stop) : ends?.from, to: last ? ends?.to : maps.ref(stop), fromText: last ? maps.label(stop, near.mode) : t('from'), toText: last ? name : maps.label(stop, near.mode), title: t('walkTo', { s: name }) },
+          icon(WALK), el('span', '', `${i === 0 ? clock(x.dep) + ' · ' : ''}${t('walkTo', { s: name })} · ${mins(l.secs)} min`));
         box.append(a);
       }
     });
     return box;
   },
   detail(x, ch) {
-    const box = this.timeline(x, ch, { to: this.to });
+    const box = this.timeline(x, ch, { to: this.to, ends: this.asked });
     const rides = this.rides(x), can = rides.length && rides.every(l => l.trip) && !x.canceled;
     const acts = el('div', 'leg-acts');
     if (can) {
@@ -953,8 +1006,8 @@ const station = {
     const rad = Math.PI / 180;
     const meters = p ? Math.hypot((info.lon - p.longitude) * Math.cos(info.lat * rad), info.lat - p.latitude) * rad * 6371000 : Infinity;
     this.walk = meters < 3000 ? Math.max(1, Math.round(meters * 1.3 / 80)) : 0;
-    $('walk').hidden = !this.walk;
-    $('walk').lastElementChild.textContent = t('directions', { n: this.walk });
+    $('walk').hidden = !!demo && !this.walk;
+    $('walk').lastElementChild.textContent = this.walk ? t('directions', { n: this.walk }) : t('map');
     $('walk').href = `https://maps.apple.com/?daddr=${info.lat},${info.lon}&dirflg=w`;
   },
   followedLine() { return follow.lines.find(l => l.station === this.id && l.line === this.line); },
@@ -1421,7 +1474,7 @@ const journey = {
     $('j-sub').textContent = [t('fromX', { s: j.from.name }), j.arr && !j.stuck && t(j.over ? 'arrivedT' : 'arriveAt', { t: clock(j.arr) })].filter(Boolean).join(' · ');
     const [what, when] = this.next(j);
     $('j-now').replaceChildren(el('strong', '', what), when ? el('span', '', when) : '');
-    const box = plan.timeline(j.plan, j.changes, { to: { name: j.to.name }, after: l => this.shift(j, j.rides.indexOf(l.ride)), change: c => this.fix(j, c) });
+    const box = plan.timeline(j.plan, j.changes, { to: { name: j.to.name }, ends: { from: j.from.at, to: j.to.at }, after: l => this.shift(j, j.rides.indexOf(l.ride)), change: c => this.fix(j, c) });
     box.className = 'legs card';
     patch($('j-legs'), [['legs', () => box]]);
     $('j-edit').hidden = j.over || !j.rides.length;
@@ -1746,6 +1799,13 @@ $('plans').addEventListener('click', e => {
   else if (b?.dataset.go) plan.toggleFollow(b.dataset.go);
   else if (b?.dataset.share) plan.share(b.dataset.share);
 });
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-map]');
+  if (b) maps.open(JSON.parse(b.dataset.map));
+});
+$('walk').addEventListener('click', e => { if (!demo && station.info) { e.preventDefault(); maps.open(maps.station(station.info)); } });
+$('t-map').addEventListener('click', () => { if (trip.data) maps.open(maps.trip(trip.data, trip.from)); });
+$('j-map').addEventListener('click', () => { const j = journey.get(journey.chain); if (j?.rides.length) maps.open(maps.journey(j)); });
 $('j-legs').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (b?.dataset.way) journey.change(+b.dataset.shift, b.dataset.way);

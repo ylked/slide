@@ -113,7 +113,7 @@
 <div id="station" class="view" hidden>
   <div class="sky" aria-hidden="true"></div>
   <header class="top"><button class="round" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h2 class="mini" aria-hidden="true"></h2><button id="star" class="round" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg></button></header>
-  <div class="hero"><div id="s-modes" class="pictos"></div><h1 id="s-name"></h1><a id="walk" class="pillbtn" target="_blank" rel="noopener" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="4.3" r="1.6"/><path d="m9 21 2.5-6L9.500 12.500 11 8l3.500 3 3 1M14 21l-1-4-1.500-2M7 11.500 11 8"/></svg><span></span></a><a id="go-there" class="pillbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/></svg><span data-t="goThere"></span></a></div>
+  <div class="hero"><div id="s-modes" class="pictos"></div><h1 id="s-name"></h1><a id="walk" class="pillbtn mapbtn" target="_blank" rel="noopener" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="4.3" r="1.6"/><path d="m9 21 2.5-6L9.500 12.500 11 8l3.500 3 3 1M14 21l-1-4-1.500-2M7 11.500 11 8"/></svg><span></span></a><a id="go-there" class="pillbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/></svg><span data-t="goThere"></span></a></div>
   <p class="notice" data-banner hidden></p>
   <main>
     <div class="switch" role="group" data-label="display"><button id="by-time" data-t="byTime"></button><button id="by-line" data-t="byLine"></button></div>
@@ -137,7 +137,7 @@
 <div id="trip" class="view" hidden>
   <div class="sky" aria-hidden="true"></div>
   <header class="top"><button class="round" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h2 class="mini" aria-hidden="true"></h2></header>
-  <div class="hero"><div id="t-line"></div><h1 id="t-title"></h1><p id="t-sub"></p><div class="acts"><button id="t-follow" class="pillbtn" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4"/></svg><span></span></button><button id="t-share" class="pillbtn" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5m0 0L8 7.5m4-4 4 4M7 11H5.5v9.5h13V11H17"/></svg><span data-t="share"></span></button></div></div>
+  <div class="hero"><div id="t-line"></div><h1 id="t-title"></h1><p id="t-sub"></p><div class="acts"><button id="t-follow" class="pillbtn" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4"/></svg><span></span></button><button id="t-map" class="pillbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3.500 6.500 5.500-2 6 2 5.500-2v13l-5.500 2-6-2-5.500 2zM9 4.500v13m6-11v13"/></svg><span data-t="map"></span></button><button id="t-share" class="pillbtn" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V3.5m0 0L8 7.5m4-4 4 4M7 11H5.5v9.5h13V11H17"/></svg><span data-t="share"></span></button></div></div>
   <p class="notice" data-banner hidden></p>
   <main>
     <p id="t-status" class="hint" role="status" hidden></p>
@@ -151,7 +151,7 @@
 <div id="journey" class="view" hidden>
   <div class="sky" aria-hidden="true"></div>
   <header class="top"><button class="round" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h2 class="mini" aria-hidden="true"></h2></header>
-  <div class="hero"><h1 id="j-title"></h1><p id="j-sub"></p><div class="acts"><button id="j-edit" class="pillbtn" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></svg><span></span></button></div></div>
+  <div class="hero"><h1 id="j-title"></h1><p id="j-sub"></p><div class="acts"><button id="j-map" class="pillbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3.500 6.500 5.500-2 6 2 5.500-2v13l-5.500 2-6-2-5.500 2zM9 4.500v13m6-11v13"/></svg><span data-t="map"></span></button><button id="j-edit" class="pillbtn" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16m0 0-3-3m3 3 3-3M17 20V4m0 0-3 3m3-3 3 3"/></svg><span></span></button></div></div>
   <p class="notice" data-banner hidden></p>
   <main>
     <p id="j-status" class="hint" role="status" hidden></p>
@@ -172,6 +172,15 @@
   <p id="a-arr"></p>
   <button id="a-yes" type="button" class="primary" data-t="updateTrip"></button>
   <div class="actions"><button id="a-only" type="button" class="text" data-t="onlyThis" hidden></button><button id="a-no" type="button" class="text" data-t="cancel"></button></div>
+</dialog>
+
+<dialog id="map" aria-labelledby="map-title">
+  <header><button id="map-back" type="button" class="round flat" data-label="back" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button>
+    <div><h1 id="map-title" tabindex="-1" autofocus></h1><p id="map-sub" role="status"></p></div>
+    <button id="map-close" type="button" class="round flat" data-label="close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17"/></svg></button></header>
+  <div class="map-wrap"><div id="map-box"></div>
+  <button id="map-me" type="button" class="round" data-label="myPlace"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4 4 10.600l7 2.400 2.400 7z"/></svg></button></div>
+  <footer><ol id="map-steps"></ol><a id="map-out" target="_blank" rel="noopener" data-t="openMaps" hidden></a></footer>
 </dialog>
 
 <dialog id="picker" closedby="any" aria-labelledby="picker-title">

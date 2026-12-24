@@ -53,6 +53,7 @@ type Station struct {
 type Stop struct {
 	Station  int32
 	Platform string
+	Lat, Lon float64 // zero if not known
 }
 
 type Route struct {
@@ -195,10 +196,13 @@ func loadFeed(ctx context.Context, db *pgxpool.Pool, key string) (*Feed, error) 
 		f.Stations = append(f.Stations, s)
 		return e
 	})
-	each(`SELECT station, platform, stop_id FROM `+f.Schema+`.stops ORDER BY idx`, func(r pgx.Rows) error {
+	if err == nil { // timetables loaded before there were maps
+		_, err = db.Exec(ctx, `ALTER TABLE `+f.Schema+`.stops ADD COLUMN IF NOT EXISTS lat float8, ADD COLUMN IF NOT EXISTS lon float8`)
+	}
+	each(`SELECT station, platform, stop_id, coalesce(lat, 0), coalesce(lon, 0) FROM `+f.Schema+`.stops ORDER BY idx`, func(r pgx.Rows) error {
 		var s Stop
 		var id string
-		e := r.Scan(&s.Station, &s.Platform, &id)
+		e := r.Scan(&s.Station, &s.Platform, &id, &s.Lat, &s.Lon)
 		i := int32(len(f.Stops))
 		f.stopByID[id] = i
 		f.Stops = append(f.Stops, s)

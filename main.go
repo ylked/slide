@@ -24,6 +24,7 @@ type App struct {
 	rt     *Realtime
 	plat   *Platforms
 	asked  answers
+	tiles  *tiles
 	alerts *Alerts
 	auth   *Auth
 	push   *Push
@@ -68,7 +69,7 @@ func (a *App) info() feedInfo {
 }
 
 func newApp(cfg Config, db *pgxpool.Pool) *App {
-	a := &App{cfg: cfg, db: db, oldKey: map[string]int{}}
+	a := &App{cfg: cfg, db: db, oldKey: map[string]int{}, tiles: newTiles()}
 	a.rt = newRealtime(a)
 	a.plat = newPlatforms(a)
 	a.alerts = &Alerts{app: a}

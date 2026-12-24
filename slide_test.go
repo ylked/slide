@@ -62,11 +62,11 @@ func sample(first int32) (*Feed, *Trip, int32) {
 	tr := &Trip{}
 	for i := int32(0); i < 4; i++ {
 		f.Stations = append(f.Stations, Station{ID: fmt.Sprint(i)})
-		f.Stops = append(f.Stops, Stop{i, "1"})
+		f.Stops = append(f.Stops, Stop{Station: i, Platform: "1"})
 		f.stopByID[fmt.Sprint("s", i)] = i
 		tr.Stops = append(tr.Stops, StopTime{i + 1, i, first + i*600, first + i*600})
 	}
-	f.Stops = append(f.Stops, Stop{2, "7"}) // another platform at the third stop
+	f.Stops = append(f.Stops, Stop{Station: 2, Platform: "7"}) // another platform at the third stop
 	f.stopByID["s2b"] = 4
 	return f, tr, day
 }

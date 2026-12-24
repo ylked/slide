@@ -372,7 +372,7 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 .arrive strong { white-space: nowrap; }
 
 /* Demo: no account, so nothing to follow, and only the next departures are known */
-.demo :is(#tab-follow, #tab-plan, #go-there, #t-follow, #follow-line, #station > .dock) { display: none; }
+.demo :is(#tab-follow, #tab-plan, #go-there, #t-follow, #follow-line, #station > .dock, #t-map) { display: none; }
 .demo .tabs::before { width: calc((100% - .6rem) / 2); }
 #demo-note a { font-weight: 700; text-decoration: underline; white-space: nowrap; }
 
@@ -480,3 +480,41 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 #a-list small { color: var(--accent); font-weight: 700; }
 #a-arr { display: flex; justify-content: space-between; font-weight: 650; margin-bottom: 1rem; }
 #adapt .actions { margin-top: .4rem; }
+
+/* Maps */
+#map { width: 100%; max-width: 44rem; height: calc(100dvh - max(1rem, env(safe-area-inset-top))); max-height: none; margin: auto auto 0; padding: 0; border-radius: 2rem 2rem 0 0; overflow: hidden; }
+#map[open] { display: flex; flex-direction: column; }
+#map header, #map footer { position: relative; z-index: 2; background: var(--card); }
+#map footer { margin-top: auto; }
+#map.bare footer { padding-top: 0; background: none; pointer-events: none; }
+#map header { display: flex; align-items: center; gap: .7rem; padding: 1rem; }
+#map header div { flex: 1; min-width: 0; }
+#map h1 { font-size: 1.2rem; margin: 0; outline: none; }
+#map-sub { color: var(--quiet); font-size: .95rem; font-weight: 550; font-variant-numeric: tabular-nums; }
+.map-wrap { position: absolute; inset: 0; }
+#map-box { position: absolute; inset: 0; background: var(--lift); font: inherit; touch-action: none; }
+#map-me { position: absolute; right: 1rem; bottom: calc(var(--foot, 0px) + 1rem); z-index: 2; background: var(--card); color: var(--accent); box-shadow: 0 4px 16px #0005; }
+#map footer { padding: .8rem 1rem calc(.8rem + env(safe-area-inset-bottom)); display: grid; gap: .5rem; }
+#map-steps { display: flex; flex-wrap: wrap; gap: .3rem .5rem; font-size: .92rem; font-weight: 600; }
+#map-steps li + li::before { content: "→ "; color: var(--quiet); }
+#map-out { justify-self: start; font-weight: 650; padding: .3rem 0; }
+#map-box .maplibregl-ctrl-bottom-left { bottom: var(--foot, 0px); }
+#map-box .maplibregl-ctrl-attrib { font-size: .7rem; }
+.pin { padding-bottom: 1rem; }
+.pin span { display: block; padding: .3rem .6rem; border-radius: 1rem; background: #fff; color: #10121f; font: 700 .85rem/1.1 system-ui, sans-serif; white-space: nowrap; box-shadow: 0 2px 8px #0006; font-variant-numeric: tabular-nums; }
+.pin::after { content: ""; position: absolute; left: 50%; bottom: 0; translate: -50%; width: .85rem; height: .85rem; border-radius: 50%; background: #fff; border: .2rem solid #2f45d8; box-sizing: border-box; }
+.pin.end span, .pin.small span { background: #2f45d8; color: #fff; }
+.pin.end { z-index: 2; }
+.pin.waiting { visibility: hidden; }
+.pin.small { padding: 0; }
+.pin.small::after { display: none; }
+.pin.small span { padding: .4rem .5rem; min-width: 1.8rem; text-align: center; border: 2px solid #fff; }
+#map-steps.choice { flex-wrap: nowrap; overflow-x: auto; margin: 0 -1rem; padding: 0 1rem; }
+#map-steps.choice li::before { display: none; }
+#map-steps.choice button { min-width: 2.75rem; min-height: 2.75rem; padding: 0 .8rem; border-radius: 1.4rem; background: var(--lift); font-weight: 700; white-space: nowrap; }
+.me-dot { width: 18px; height: 18px; border-radius: 50%; background: #0a84ff; border: 3px solid #fff; box-shadow: 0 0 0 6px #0a84ff40, 0 1px 5px #0007; box-sizing: border-box; }
+.tomap { width: 100%; padding: 0; text-align: start; min-height: 2.75rem; }
+.tomap > span:not(.map-chip) { flex: 1; }
+.map-chip { flex: none; padding: .35rem .7rem; border-radius: 1rem; background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent); font-weight: 650; font-size: .85rem; }
+.acts { flex-wrap: wrap; }
+@media (prefers-color-scheme: dark) { #map-box canvas { filter: invert(1) hue-rotate(180deg) brightness(1.15) contrast(.88); } }

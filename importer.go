@@ -201,7 +201,9 @@ func importFeed(ctx context.Context, db *pgxpool.Pool, path, key string) (err er
 		sid := strings.Clone(v[0])
 		stopIdx[sid] = int32(len(stops))
 		stopIDs = append(stopIDs, sid)
-		stops = append(stops, Stop{si, strings.Clone(v[5])})
+		lat, _ := strconv.ParseFloat(v[2], 64)
+		lon, _ := strconv.ParseFloat(v[3], 64)
+		stops = append(stops, Stop{si, strings.Clone(v[5]), lat, lon})
 		return nil
 	}); err != nil {
 		return err
@@ -492,12 +494,14 @@ func importFeed(ctx context.Context, db *pgxpool.Pool, path, key string) (err er
 		c.i64(s.Weight)
 		c.str(strings.Join(m, ","))
 	})
-	copyTable("stops", "idx int, station int, platform text, stop_id text", len(stops), func(c *pgCopy, i int) {
-		c.row(4)
+	copyTable("stops", "idx int, station int, platform text, stop_id text, lat float8, lon float8", len(stops), func(c *pgCopy, i int) {
+		c.row(6)
 		c.i32(int32(i))
 		c.i32(stops[i].Station)
 		c.str(stops[i].Platform)
 		c.str(stopIDs[i])
+		c.f64(stops[i].Lat)
+		c.f64(stops[i].Lon)
 	})
 	copyTable("routes", "idx int, route_id text, line text, descr text, agency_id text, agency text, mode text", len(routes), func(c *pgCopy, i int) {
 		r := &routes[i]
