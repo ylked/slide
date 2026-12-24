@@ -14,6 +14,8 @@ type Config struct {
 	DatabaseURL  string
 	RTKey, SAKey string
 	RTURL, SAURL string
+	OJPKey       string // journey planner, for platform changes
+	OJPURL       string
 	StaticURL    string // permalink template, %d is the timetable year
 	Issuer       string
 	ClientID     string
@@ -38,6 +40,8 @@ func loadConfig() (Config, error) {
 		SAKey:        env("OTD_GTFS_SA_TOKEN", ""),
 		RTURL:        env("OTD_GTFS_RT_URL", "https://api.opentransportdata.swiss/la/gtfs-rt"),
 		SAURL:        env("OTD_GTFS_SA_URL", "https://api.opentransportdata.swiss/la/gtfs-sa"),
+		OJPKey:       env("OTD_OJP_TOKEN", ""),
+		OJPURL:       env("OTD_OJP_URL", "https://api.opentransportdata.swiss/ojp20"),
 		StaticURL:    env("OTD_GTFS_STATIC_URL", "https://data.opentransportdata.swiss/en/dataset/timetable-%d-gtfs2020/permalink"),
 		Issuer:       env("OIDC_ISSUER", ""),
 		ClientID:     env("OIDC_CLIENT_ID", ""),

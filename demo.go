@@ -72,6 +72,7 @@ func (a *App) buildDemo(ctx context.Context, f *Feed) (map[string]*blob, error) 
 		if err != nil {
 			return nil, err
 		}
+		patient(ctx, a.plat.board(f, i, now-grace, 3*time.Minute, true))
 		past, err := a.board(ctx, f, i, now-grace, filter{}, 10, true)
 		if err != nil {
 			return nil, err

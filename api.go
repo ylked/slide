@@ -143,6 +143,7 @@ func (a *App) routes() http.Handler {
 			writeError(w, 400, "bad trip")
 			return
 		}
+		patient(r.Context(), a.plat.run(f, k, time.Minute))
 		v, err := a.trip(r.Context(), f, k)
 		if isNoRows(err) {
 			writeError(w, 404, "trip not found")
@@ -287,7 +288,11 @@ func (a *App) getDepartures(w http.ResponseWriter, r *http.Request, f *Feed) {
 	if err != nil || limit < 1 || limit > 100 {
 		limit = 30
 	}
-	b, err := a.board(r.Context(), f, i, at, flt, limit, q.Get("dir") == "earlier")
+	earlier := q.Get("dir") == "earlier"
+	if !earlier {
+		patient(r.Context(), a.plat.board(f, i, at, time.Minute, false))
+	}
+	b, err := a.board(r.Context(), f, i, at, flt, limit, earlier)
 	if err != nil {
 		serverError(w, r, err)
 		return
@@ -384,6 +389,9 @@ func (a *App) getFavorites(w http.ResponseWriter, r *http.Request) {
 						v.Mode, v.Look = r.Mode, r.Look
 						break
 					}
+				}
+				if v.Line == "" || v.Mode == "train" {
+					patient(ctx, a.plat.board(f, s, now-grace, 90*time.Second, false))
 				}
 				d, err := a.later(ctx, f, s, now-grace, filter{v.Line, v.Head, ""}, 6)
 				// A bus calling at two platforms of the stop only needs one row here.

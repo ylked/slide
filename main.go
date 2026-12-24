@@ -22,6 +22,7 @@ type App struct {
 	feed   atomic.Pointer[Feed]
 	feedMu sync.Mutex
 	rt     *Realtime
+	plat   *Platforms
 	alerts *Alerts
 	auth   *Auth
 	push   *Push
@@ -68,6 +69,7 @@ func (a *App) info() feedInfo {
 func newApp(cfg Config, db *pgxpool.Pool) *App {
 	a := &App{cfg: cfg, db: db, oldKey: map[string]int{}}
 	a.rt = newRealtime(a)
+	a.plat = newPlatforms(a)
 	a.alerts = &Alerts{app: a}
 	a.push = &Push{app: a}
 	a.auth = &Auth{app: a, secure: strings.HasPrefix(cfg.PublicURL, "https://")}
@@ -113,6 +115,9 @@ func main() {
 		start(a.rt.run)
 	} else {
 		log.Print("OTD_GTFS_RT_TOKEN is empty: scheduled times only")
+	}
+	if cfg.OJPKey == "" {
+		log.Print("OTD_OJP_TOKEN is empty: most platform changes will be missing")
 	}
 	if cfg.SAKey != "" {
 		start(a.alerts.run)

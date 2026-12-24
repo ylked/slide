@@ -222,6 +222,7 @@ func (a *App) between(ctx context.Context, f *Feed, station int32, lo, hi int64,
 		}
 		d := make1(&t, c.day, c.idx, f.Stops[c.stop].Platform, c.sched)
 		a.fillLive(&d, live[d.key], c.idx)
+		a.plat.fix(&d, f.Stations[station].ID)
 		out = append(out, d)
 	}
 
@@ -456,6 +457,13 @@ func (a *App) trip(ctx context.Context, f *Feed, k tripKey) (*TripView, error) {
 			if p, ok := l.Plat[i]; ok {
 				ts.Platform, ts.Changed = p, true
 			}
+		}
+		if r.Mode == "train" {
+			sched := ts.Dep
+			if i == len(t.Stops)-1 {
+				sched = ts.Arr
+			}
+			ts.Platform, ts.Changed, _ = a.plat.actual(st.ID, t.Number, sched, ts.Platform, ts.Changed)
 		}
 		v.Stops = append(v.Stops, ts)
 	}

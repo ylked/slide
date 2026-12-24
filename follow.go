@@ -62,6 +62,8 @@ type followed struct {
 	alightSched, alight int64
 	to                  int // where the ride ends: the stop to get off at, or the last one
 	live                *Live
+	planned             bool // the train is known to use its planned platform, unless changed
+	actual              func(i int, platform string, changed bool) (string, bool, bool)
 }
 
 // arrived is when the ride is over.
@@ -205,6 +207,18 @@ func (a *App) current(ctx context.Context, f *Feed, t *followTrip, o *occurrence
 		platform: d.Platform, changed: d.Changed, off: d.Status == "canceled" || d.Status == "skipped"}
 	last := len(o.trip.Stops) - 1
 	v.to, v.live = last, l
+	if f.Routes[o.trip.Route].Mode == "train" {
+		v.actual = func(i int, platform string, changed bool) (string, bool, bool) {
+			sched := base + int64(o.trip.Stops[i].Arr)
+			if i < last {
+				sched = base + int64(o.trip.Stops[i].Dep)
+			}
+			return a.plat.actual(f.Stations[f.Stops[o.trip.Stops[i].Stop].Station].ID, o.trip.Number, sched, platform, changed)
+		}
+		var known bool
+		v.platform, v.changed, known = v.actual(int(o.stop), v.platform, v.changed)
+		v.planned = known && !v.changed
+	}
 	arrival := func(i int) (int64, int64) {
 		sched := base + int64(o.trip.Stops[i].Arr)
 		if x := l.arrDelay(int32(i)); x != noDelay {
@@ -269,6 +283,12 @@ func evaluate(t *followTrip, v *followed, now int64) event {
 		if v.changed && v.platform != s.Platform {
 			s.Platform = v.platform
 			ev = evPlatform
+		} else if v.planned && s.Platform != "" {
+			// Back to the planned platform. Missing data must not look like that.
+			if s.Platform != v.platform {
+				ev = evPlatform
+			}
+			s.Platform = ""
 		}
 		if ev != evNone {
 			s.Delay = delay // every message states the current delay
@@ -283,6 +303,15 @@ func evaluate(t *followTrip, v *followed, now int64) event {
 		return evAlight
 	}
 	return evNone
+}
+
+// platformAge is how old the platforms of a followed train may get. They matter most
+// just before getting on and off.
+func platformAge(v *followed, now int64) time.Duration {
+	if (now < v.est+grace && v.est-now < 40*60) || (now >= v.est && v.arrived()-now < 20*60) {
+		return 25 * time.Second
+	}
+	return 3 * time.Minute
 }
 
 func hhmm(s int64) string { return time.Unix(s, 0).In(zurich).Format("15:04") }
@@ -372,6 +401,9 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 		}
 		if n > v.end+1800 {
 			continue
+		}
+		if t.Mode == "train" {
+			a.plat.run(f, o.key, platformAge(v, n)) // for the next check, in half a minute
 		}
 		before, _ := json.Marshal(t.State)
 		ev := evaluate(t, v, n)
@@ -558,6 +590,9 @@ func (v *followed) ride(f *Feed, trip *Trip) (*arrivalJSON, []rideStop) {
 				x.Platform, x.Changed = p, true
 			}
 			x.Skipped = slices.Contains(v.live.Skip, i)
+		}
+		if v.actual != nil {
+			x.Platform, x.Changed, _ = v.actual(i, x.Platform, x.Changed)
 		}
 		if !x.Skipped || i == v.to {
 			stops = append(stops, rideStop{x.Name, x.Est})
@@ -793,6 +828,9 @@ func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
 				return
 			}
 			until := v.arrived()
+			if n := now.Unix(); t.Mode == "train" && v.est < n+90*60 && v.est > n-15*60 {
+				a.plat.board(f, f.Stops[o.trip.Stops[o.stop].Stop].Station, v.sched, 90*time.Second, false) // for the runs before and after
+			}
 			if t.Weekdays == 0 && until < now.Unix()-keepFinished {
 				gone = true // the next check deletes it
 				break

@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"io"
 	"log"
+	"maps"
 	"math"
 	"net/http"
 	"slices"
@@ -210,6 +211,13 @@ func (rt *Realtime) apply(ctx context.Context, msg *gtfs.FeedMessage, now time.T
 	}
 	var items []item
 	var extras []*Extra
+	refs := map[tripKey]runRef{}
+	name := func(k tripKey, t *Trip, d *gtfs.TripDescriptor) {
+		date, err := parseDay(d.GetStartDate())
+		if j := journeyRef(d); err == nil && j != "" && f.Routes[t.Route].Mode == "train" {
+			refs[k] = runRef{j, time.Unix(int64(date)*86400, 0).UTC().Format("2006-01-02"), t.Number}
+		}
+	}
 	unmatched := 0
 	exact := f.Version == feedVersion(msg)
 	for _, e := range msg.Entity {
@@ -220,6 +228,7 @@ func (rt *Realtime) apply(ctx context.Context, msg *gtfs.FeedMessage, now time.T
 		if t := rt.trips[tu.GetTrip().GetTripId()]; t != nil {
 			if day, ok := serviceDay(f, t, tu.GetTrip(), now, exact); ok {
 				items = append(items, item{tripKey{day, t.JKey}, t, tu})
+				name(tripKey{day, t.JKey}, t, tu.GetTrip())
 				continue
 			}
 		}
@@ -247,6 +256,7 @@ func (rt *Realtime) apply(ctx context.Context, msg *gtfs.FeedMessage, now time.T
 		}
 	}
 
+	rt.app.plat.setRefs(refs)
 	rt.mu.Lock()
 	defer rt.mu.Unlock()
 	for k, l := range fresh {
@@ -454,7 +464,7 @@ func buildLive(f *Feed, t *Trip, day int32, tu *gtfs.TripUpdate, old *Live, now 
 		l.end += int64(a)
 	}
 	if old != nil && !old.dirty && !old.Canceled && slices.Equal(old.Arr, l.Arr) && slices.Equal(old.Dep, l.Dep) &&
-		slices.Equal(old.Skip, l.Skip) && len(old.Plat) == len(l.Plat) {
+		slices.Equal(old.Skip, l.Skip) && maps.Equal(old.Plat, l.Plat) {
 		l.dirty = false
 	}
 	return l

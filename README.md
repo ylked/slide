@@ -24,6 +24,10 @@ Authentik: OAuth2/OpenID provider, confidential client, redirect URI
 - **Delays** (`realtime.go`): polled every 31 s (the API allows two calls a minute per token, so do not
   run two instances with one token). Runs are keyed by a hash of the journey, not by trip id,
   because ids change with every release. Delays are kept for `HISTORY_HOURS`.
+- **Platform changes** (`platforms.go`): GTFS-RT practically never has them at Swiss stations, so trains
+  are also looked up in the journey planner (OJP 2.0, `OTD_OJP_TOKEN`). Stations being viewed are asked
+  for about once a minute and followed trains up to twice a minute, shared between users and capped at
+  40 calls a minute and 18,000 a day (the key allows 50 and 20,000). Kept in memory only.
 - **Departures** (`departures.go`): sorted by predicted time. A late vehicle stays listed until one minute
   after its predicted departure. No vehicle positions are published in Switzerland.
 - **Disruptions** (`alerts.go`): polled every 5 minutes.
