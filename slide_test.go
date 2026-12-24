@@ -219,6 +219,11 @@ func TestLogin(t *testing.T) {
 	}
 	want("login", code("GET", "/auth/login", ""), 200)
 	want("after login", code("GET", "/api/me", ""), 200)
+	for share, to := range map[string]string{"AAAAAAAAAAAAAAAAAAAA-_": "/s/AAAAAAAAAAAAAAAAAAAA-_", "//evil.example/aaaaaaaa": "/", "../../../../../../aaaa": "/"} {
+		if res, err := c.Get(srv.URL + "/auth/login?share=" + url.QueryEscape(share)); err != nil || res.Request.URL.String() != srv.URL+to {
+			t.Errorf("after signing in from %q: %v, want %s", share, res.Request.URL, to)
+		}
+	}
 	want("own origin", code("PUT", "/api/favorites/order", srv.URL), 204)
 	want("other origin", code("PUT", "/api/favorites/order", "https://evil.example"), 403)
 	want("no origin", code("PUT", "/api/favorites/order", ""), 403)

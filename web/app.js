@@ -484,7 +484,7 @@ const follow = {
     this.draw();
     if (current?.name === 'station') station.drawBell();
     if (current?.name === 'trip') trip.drawFollow();
-    if (current?.name === 'journey') journey.draw();
+    if (current?.name === 'journey') views.journey.draw();
   },
   draw() {
     const items = journey.all().map(j => ({ j, at: j.rides[Math.max(0, j.now)]?.next.est })).sort((a, b) => a.j.over - b.j.over || (a.at ?? Infinity) - (b.at ?? Infinity));
@@ -846,19 +846,12 @@ const plan = {
   async toggleFollow(id) {
     const x = this.trips.find(o => o.id === id), on = this.followed(x);
     if (on) return goTo('#/j/' + on.chain);
-    // Asked first, while the tap still counts as one.
-    const allowed = push.on ? null : push.enable().catch(e => console.warn(e));
     this.busy = true;
     this.draw();
     try {
-      const r = toRides(x), remind = store.get('lead') ?? 10;
-      r.legs[0].lead = remind ? Math.min(90, remind + mins(r.walkIn)) : 0;
+      const r = toRides(x);
       const end = (p, at, near) => ({ name: p.me ? near : this.title(p), at });
-      const { chain } = await api('/journeys', { method: 'POST', body: wireJourney({ from: end(this.from, this.asked.from, r.legs[0].show.name), to: end(this.to, this.asked.to, this.rides(x).at(-1).to.name) }, r) });
-      await allowed;
-      await follow.refresh();
-      goTo('#/j/' + chain);
-      toast([t('journeyFollowed'), push.on ? remind && t('remindSet', { n: remind }) : t('noPushYet')].filter(Boolean).join(' · '));
+      await followRides(r, end(this.from, this.asked.from, r.legs[0].show.name), end(this.to, this.asked.to, this.rides(x).at(-1).to.name), goTo);
     } catch (e) { console.warn(e); toast(t('notSaved')); }
     this.busy = false;
     this.draw();
@@ -1381,6 +1374,18 @@ function toRides(x, margin = 0) {
 const slim = ({ show, ...leg }) => leg;
 const wireJourney = (j, x) => ({ from: j.from, to: j.to, walkIn: x.walkIn, walkOut: x.walkOut, keep: x.keep ?? [], legs: x.legs.map(slim) });
 
+/** Follows the rides of a journey and opens its page. To be called right when tapped. */
+async function followRides(r, from, to, open) {
+  // Asked first, while the tap still counts as one.
+  const allowed = push.on ? null : push.enable().catch(e => console.warn(e)), remind = store.get('lead') ?? 10;
+  r.legs[0].lead = remind ? Math.min(90, remind + mins(r.walkIn)) : 0;
+  const { chain } = await api('/journeys', { method: 'POST', body: wireJourney({ from, to }, r) });
+  await allowed;
+  await follow.refresh();
+  open('#/j/' + chain);
+  toast([t('journeyFollowed'), push.on ? remind && t('remindSet', { n: remind }) : t('noPushYet')].filter(Boolean).join(' · '));
+}
+
 const journey = {
   /** Everything that is followed: rides that belong together, first one first, and single ones (f and their number). */
   all() {
@@ -1460,6 +1465,7 @@ const journey = {
     setSky(now());
     this.editing = false;
     this.chain = chain;
+    $('j-map').hidden = false;
     this.draw();
     follow.refresh();
   },
@@ -1663,39 +1669,81 @@ const journey = {
 
 // --- a shared journey ---------------------------------------------------------
 
-/** What someone with the link sees, in place of a followed journey. */
+/** What a link shows, in place of a followed journey. Those who are signed in can follow it. */
 const sharedJourney = {
-  enter() { setSky(now()); if (!this.data) status($('j-status'), t('loading')); this.refresh(); },
+  enter(token) {
+    setSky(now());
+    if (token !== this.token) Object.assign(this, { token, data: null, plan: null, busy: false });
+    if (!this.data) {
+      $('j-title').textContent = $('j-sub').textContent = '';
+      $('j-legs').hidden = $('j-follow').hidden = $('j-map').hidden = true;
+      status($('j-status'), t('loading'));
+    }
+    this.refresh();
+  },
   async refresh() {
-    try { this.data = await api('/shared'); } catch (e) {
+    const { token } = this;
+    if (!shared && !follow.loaded) follow.refresh();
+    try {
+      const data = await api('/shared/' + (token ?? ''));
+      if (token !== this.token || views.journey !== this) return;
+      this.data = data;
+    } catch (e) {
       if (!this.data) status($('j-status'), t(e.status === 404 ? 'linkGone' : 'failed'));
       return;
     }
-    const { legs } = this.data;
-    if (legs.length === 1) location.replace(`#/t/0${legs[0].stop < 0 ? '' : '?s=' + legs[0].stop}`); // a single ride has no steps to show
-    else this.draw();
+    if (current?.name === 'journey') this.draw();
   },
   tick() { this.draw(); },
   draw() {
     if (!this.data) return;
+    const rides = this.data.legs, [one] = rides, s = one.stop < 0 ? '' : '?s=' + one.stop;
+    // A single ride has its own page, where it can be followed as well.
+    if (shared ? rides.length === 1 : rides.length === 1 && !one.alight) return swapTo(`#/t/${shared ? 0 : one.ref}${s}`);
+    if (!shared && !follow.loaded) return;
+    const on = !shared && this.followed();
+    if (on) return swapTo('#/j/' + on);
     const legs = [], at = (s, sched, delay) => ({ name: s.name, station: s.station, sched, delay, est: sched + (delay ?? 0), platform: s.platform, platformChanged: s.platformChanged });
-    this.data.legs.forEach(({ stop, to, walk, trip: d }, i) => {
+    rides.forEach(({ stop, to, walk, ref, trip: d }, i) => {
       if (i) legs.push({ kind: 'change', secs: walk, stay: !walk });
       const a = d.stops[Math.max(0, stop)], z = d.stops[to], end = at(z, z.arr, z.arrDelay);
-      legs.push({ kind: 'ride', ride: { arrive: end }, line: d.line, mode: d.mode, look: d.look, head: d.to, trip: String(i), stop, load: a.load, canceled: d.canceled || a.skipped || z.skipped, between: to - stop - 1,
+      legs.push({ kind: 'ride', ride: { arrive: end }, line: d.line, mode: d.mode, look: d.look, head: d.to, trip: shared ? String(i) : ref, stop: Math.max(0, stop), load: a.load, canceled: d.canceled || a.skipped || z.skipped, between: to - stop - 1,
         from: at(a, a.dep, a.depDelay ?? a.arrDelay), to: end });
     });
-    const { from } = legs[0], { to } = legs.at(-1);
+    const { from } = legs[0], { to } = legs.at(-1), over = to.est < now() - 30;
+    this.plan = { legs, dep: from.est };
     status($('j-status'));
     $('j-title').textContent = $('journey').querySelector('.mini').textContent = to.name;
-    $('j-sub').textContent = [t('fromX', { s: from.name }), `${dayName(from.sched, now())} ${clock(from.est)}`, t(to.est < now() - 30 ? 'arrivedT' : 'arriveAt', { t: clock(to.est) })].join(' · ');
-    const box = plan.timeline({ legs, dep: from.est }, plan.changes({ legs }), { to });
+    $('j-sub').textContent = [t('fromX', { s: from.name }), `${dayName(from.sched, now())} ${clock(from.est)}`, t(over ? 'arrivedT' : 'arriveAt', { t: clock(to.est) })].join(' · ');
+    const box = plan.timeline(this.plan, plan.changes(this.plan), { to });
     box.className = 'legs card';
+    $('j-legs').hidden = $('j-map').hidden = false;
+    $('j-follow').hidden = over;
+    $('j-follow').disabled = this.busy;
     patch($('j-legs'), [['legs', () => box]]);
+  },
+  /** For the map, in the form of a followed journey. */
+  get() { return this.plan && { plan: this.plan, rides: this.plan.legs, to: this.plan.legs.at(-1).to }; },
+  /** The followed journey made of the same rides, if there is one. */
+  followed() {
+    const has = (chain, ref) => follow.trips.find(f => f.chain && (!chain || f.chain === chain) && f.next?.trip === ref)?.chain;
+    const [first, ...others] = this.data.legs, chain = has(null, first.ref);
+    return chain && others.every(l => has(chain, l.ref)) ? chain : null;
+  },
+  async follow() {
+    if (this.busy || !this.plan) return;
+    const r = toRides(this.plan), { legs } = this.plan, end = p => ({ name: p.name, at: 's:' + p.station });
+    this.busy = true;
+    this.draw();
+    try { await followRides(r, end(legs[0].from), end(legs.at(-1).to), swapTo); } catch (e) { console.warn(e); toast(t('notSaved')); }
+    this.busy = false;
+    if (views.journey === this) this.draw();
   },
 };
 
 const views = { home, search, station, trip, journey };
+/** Opens a page in place of this one, which "back" then leaves out. */
+function swapTo(hash) { if (location.hash === hash) return; forward = true; location.replace(hash); }
 function goTo(hash) { if (location.hash === hash) return; depth++; forward = true; location.hash = hash; }
 let current = null;
 let depth = 0;
@@ -1719,10 +1767,12 @@ function route() {
 function show(back) {
   const [path, query = ''] = location.hash.slice(1).split('?');
   const [, kind, id] = path.split('/');
-  const name = shared ? kind === 't' ? 'trip' : 'journey' : kind === 's' && id ? 'station' : kind === 't' && id ? 'trip' : kind === 'j' && id && !demo ? 'journey' : kind === 'search' ? 'search' : 'home';
+  const name = shared ? kind === 't' ? 'trip' : 'journey' : kind === 's' && id ? 'station' : kind === 't' && id ? 'trip' : (kind === 'j' || kind === 'l') && id && !demo ? 'journey' : kind === 'search' ? 'search' : 'home';
   if (current) scrolls.set(current.hash, scrollY);
   $('login').hidden = true;
   for (const v of Object.keys(views)) $(v).hidden = v !== name;
+  views.journey = shared || kind === 'l' ? sharedJourney : journey;
+  $('journey').classList.toggle('offer', views.journey === sharedJourney);
   if (kind === 'follow' && !demo) home.tab = 'follow'; // from a notification
   if (kind === 'p' && !demo) { home.tab = 'plan'; plan.load(new URLSearchParams(query)); }
   current = { name, hash: location.hash };
@@ -1843,13 +1893,14 @@ document.addEventListener('click', e => {
 $('walk').addEventListener('click', e => { if (!demo && station.info) { e.preventDefault(); maps.open(maps.station(station.info)); } });
 for (const x of ['near-map', 'near-map-2']) $(x).addEventListener('click', () => maps.open(maps.around(home.stops, home.pos)));
 $('t-map').addEventListener('click', () => { if (trip.data) maps.open(maps.trip(trip.data, trip.from)); });
-$('j-map').addEventListener('click', () => { const j = journey.get(journey.chain); if (j?.rides.length) maps.open(maps.journey(j)); });
+$('j-map').addEventListener('click', () => { const j = views.journey.get(journey.chain); if (j?.rides.length) maps.open(maps.journey(j)); });
 $('j-legs').addEventListener('click', e => {
   const b = e.target.closest('button');
   if (b?.dataset.way) journey.change(+b.dataset.shift, b.dataset.way);
   else if (b?.dataset.fix) journey.repair(+b.dataset.fix);
 });
 $('j-lead').addEventListener('change', e => { e.target.blur(); journey.setLead(+e.target.value); });
+$('j-follow').addEventListener('click', () => sharedJourney.follow());
 $('j-edit').addEventListener('click', () => { journey.editing = !journey.editing; journey.draw(); });
 $('j-stop').addEventListener('click', () => journey.stop());
 $('j-more').addEventListener('click', () => follow.edit(+journey.chain.slice(1)).catch(console.warn));
@@ -1929,6 +1980,7 @@ $('logout').addEventListener('click', async () => {
 });
 
 let account = null;
+const signedIn = () => fetch('/api/me', { signal: AbortSignal.timeout(4000) }).then(r => r.ok, () => false);
 function applyLang() {
   setLang(store.get('lang'));
   $('lang').value = store.get('lang') ?? '';
@@ -1968,7 +2020,7 @@ addEventListener('online', () => { if (current) views[current.name].refresh(); }
 
 if (shared) {
   document.documentElement.classList.add('demo', 'shared');
-  Object.assign(journey, sharedJourney);
+  for (const a of document.querySelectorAll('.sign-in')) a.href = '/auth/login?share=' + location.pathname.slice(3);
 }
 if (isDemo) {
   document.documentElement.classList.add('demo');
@@ -1983,6 +2035,8 @@ $('install').hidden = !!demo || matchMedia('(display-mode: standalone)').matches
 if (new URLSearchParams(location.search).has('login')) {
   showLogin();
   history.replaceState(null, '', '/');
+} else if (shared && await signedIn()) {
+  location.replace('/#/l/' + location.pathname.slice(3)); // the same trip in the app, where it can be followed
 } else {
   if (location.hash.length > 2) depth = 0;
   route();

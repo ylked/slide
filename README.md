@@ -79,6 +79,9 @@ All links are known in memory, so made-up ones never reach the database, and a r
 20 seconds however many people are watching. For trains, that can include one platform request every two minutes
 around the ride, out of the half of the limit left to background work.
 
+Whoever is signed in is taken to the same trip in the app (`#/l/`), where it can be followed. On iPhone a link opens in
+Safari, which does not share its session with the installed app, so the public page offers to sign in and comes back.
+
 ## How the app is laid out
 
 One tab for each question, and nothing in two places:

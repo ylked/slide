@@ -261,6 +261,10 @@ type sharedRide struct {
 	To   int       `json:"to"`
 	Walk int32     `json:"walk"`
 	Trip *TripView `json:"trip"`
+	// For those who are signed in and want to follow it. Without a session it opens nothing.
+	Ref    string `json:"ref"`
+	Alight bool   `json:"alight"` // "to" was chosen
+
 }
 
 func (a *App) buildShared(ctx context.Context, f *Feed, legs []sharedLeg) (*blob, error) {
@@ -274,10 +278,10 @@ func (a *App) buildShared(ctx context.Context, f *Feed, legs []sharedLeg) (*blob
 		if o == nil {
 			return nil, pgx.ErrNoRows
 		}
-		x := sharedRide{Stop: o.stop, To: len(o.trip.Stops) - 1, Walk: l.Walk}
+		x := sharedRide{Stop: o.stop, To: len(o.trip.Stops) - 1, Walk: l.Walk, Ref: tripRef(o.key)}
 		if dest, ok := f.stationByID[l.Alight]; ok {
 			if i := goesTo(f, o.trip.Stops, o.stop, dest); i >= 0 {
-				x.To = i
+				x.To, x.Alight = i, true
 			}
 		}
 		// Platforms are asked for like any background work, and only around the ride.

@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -85,8 +86,11 @@ func (a *Auth) read(r *http.Request, name string) string {
 	return c.Value
 }
 
+var shareToken = regexp.MustCompile(`^[A-Za-z0-9_-]{22}$`)
+
 type loginState struct {
 	State, Nonce, Verifier string
+	Share                  string // the shared link to go back to
 	Expires                int64
 }
 
@@ -108,7 +112,10 @@ func (a *Auth) login(w http.ResponseWriter, r *http.Request) {
 		a.fail(w, r, "unavailable", err)
 		return
 	}
-	s := loginState{randToken(), randToken(), oauth2.GenerateVerifier(), time.Now().Add(15 * time.Minute).Unix()}
+	s := loginState{State: randToken(), Nonce: randToken(), Verifier: oauth2.GenerateVerifier(), Expires: time.Now().Add(15 * time.Minute).Unix()}
+	if x := r.URL.Query().Get("share"); shareToken.MatchString(x) {
+		s.Share = x
+	}
 	b, _ := json.Marshal(s)
 	enc := base64.RawURLEncoding
 	http.SetCookie(w, a.cookie("login", enc.EncodeToString(b)+"."+enc.EncodeToString(a.sign(b)), 15*time.Minute))
@@ -173,7 +180,11 @@ func (a *Auth) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, a.cookie("session", token, sessionLife))
-	http.Redirect(w, r, "/", http.StatusFound)
+	to := "/"
+	if s.Share != "" {
+		to = "/s/" + s.Share
+	}
+	http.Redirect(w, r, to, http.StatusFound)
 }
 
 // Only a hash of the token is stored.
