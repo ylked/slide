@@ -689,7 +689,7 @@ const plan = {
     }
     $('p-dep').setAttribute('aria-pressed', this.by === 'dep');
     $('p-arr').setAttribute('aria-pressed', this.by === 'arr');
-    $('p-when').textContent = this.at ? `${dayName(this.at, now())} ${clock(this.at)}` : t('now');
+    $('p-when').textContent = this.at ? [dayName(this.at, now()), clock(this.at)].filter(x => x !== t('today')).join(' ') : t('now');
     $('p-now').hidden = !this.at;
     if (document.activeElement !== $('p-at')) $('p-at').value = toLocal(this.at ?? now());
     const list = this.trips.filter(x => this.at || x.dep > now() - 90 || this.open.has(x.id));
@@ -835,7 +835,8 @@ const plan = {
     q = q.trim();
     status($('p-hint'));
     const { signal } = this.finding = new AbortController();
-    const short = s => ({ id: s.id ?? s.station, name: s.name, modes: s.modes ?? [] });
+    // A favorite has an id of its own, next to that of its stop.
+    const short = s => ({ id: s.station ?? s.id, name: s.name, modes: s.modes ?? [] });
     if (!q) {
       const used = (store.get('plans') ?? []).flatMap(x => [x.to, x.from]).filter(p => p && !p.me);
       const all = [ME, ...used, ...home.favs.map(short), ...(store.get('recent') ?? []).map(short)];

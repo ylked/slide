@@ -390,9 +390,10 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 .ends .blank span { color: var(--accent); }
 #p-swap { position: absolute; right: .9rem; top: 50%; translate: 0 -50%; }
 .leaving { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .8rem 0; }
-.leaving .switch { flex: 1 1 11rem; margin: 0; }
+.leaving .switch { flex: 1 1 10rem; margin: 0; }
 .leaving .chip { border-radius: 2rem; padding: 0 1rem; font-size: 1rem; min-height: 3rem; }
-#p-now { color: var(--accent); }
+#p-now { color: var(--accent); padding: 0; width: 3rem; }
+#p-now svg { width: 1.3rem; }
 #plans > li + li { margin-top: .8rem; }
 #plans.card > li + li { margin: 0; }
 .jhead { display: grid; grid-template-columns: 1fr auto; gap: .55rem .8rem; align-items: center; width: 100%; padding: .95rem 1rem; text-align: start; font-variant-numeric: tabular-nums; }
