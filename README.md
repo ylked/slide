@@ -28,6 +28,12 @@ Authentik: OAuth2/OpenID provider, confidential client, redirect URI
   are also looked up in the journey planner (OJP 2.0, `OTD_OJP_TOKEN`). Stations being viewed are asked
   for about once a minute and followed trains up to twice a minute, shared between users and capped at
   40 calls a minute and 18,000 a day (the key allows 50 and 20,000). Kept in memory only.
+- **Journeys** (`plan.go`): door-to-door search and addresses, also from OJP and under the same limits.
+  Rides are matched to the timetable so that they can be opened and followed. Following a journey follows
+  each ride, and warns when a delay makes a change tight or impossible. Start, destination (or the phone's
+  position, to about 10 m) and typed addresses are sent to opentransportdata.swiss, without anything about
+  the user; they are not logged.
+- **On trains**: how full 2nd class is expected to be, and services on board, come with the same answers.
 - **Departures** (`departures.go`): sorted by predicted time. A late vehicle stays listed until one minute
   after its predicted departure. No vehicle positions are published in Switzerland.
 - **Disruptions** (`alerts.go`): polled every 5 minutes.

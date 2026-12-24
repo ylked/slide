@@ -153,6 +153,54 @@ func TestPushAndLines(t *testing.T) {
 		}
 	}
 
+	// A journey of two rides: 10 minutes to change at Bern, of which 5 are needed.
+	leg := func(chain string, day int32) *followTrip {
+		x := &followTrip{User: user, Station: "8507000", Name: "Bern", Line: "IC 8", Alight: "8503000", Chain: chain, Walk: 300, Day: day}
+		if err := db.QueryRow(ctx, `INSERT INTO follow_trips (user_id, station, name, line, mode, head, dep, weekdays, lead, alight, day, jkey, chain, walk)
+			VALUES ($1,$2,$3,$4,'train','',0,0,0,$5,$6,0,$7,$8) RETURNING id`, user, x.Station, x.Name, x.Line, x.Alight, day, chain, x.Walk).Scan(&x.ID); err != nil {
+			t.Fatal(err)
+		}
+		return x
+	}
+	one, two := leg("c", 1), leg("c", 2)
+	const start = int64(1_800_000_000)
+	for i, c := range []struct {
+		late int64
+		want int
+		is   string
+	}{{0, 0, ""}, {120, 0, ""}, {420, 1, "tight"}, {430, 0, "tight"}, {590, 1, "missed"}, {900, 0, "missed"}, {400, 0, "tight"}, {900, 1, "missed"}, {0, 1, ""}} {
+		// Read again each time, as the state has to survive in the database.
+		list, err := a.followTrips(ctx, `WHERE user_id=$1`, user)
+		if err != nil || len(list) != 2 {
+			t.Fatal(len(list), err)
+		}
+		for _, x := range list {
+			if x.ID == one.ID {
+				x.now = &followed{sched: start, est: start + c.late, alightSched: start + 3600, alight: start + 3600 + c.late}
+			} else {
+				x.now = &followed{sched: start + 4200, est: start + 4200}
+			}
+		}
+		a.checkChanges(ctx, nil, list, start+600)
+		time.Sleep(200 * time.Millisecond)
+		n := len(got)
+		for range n {
+			<-got
+		}
+		var is string
+		db.QueryRow(ctx, `SELECT coalesce(state->>'change','') FROM follow_trips WHERE id=$1`, two.ID).Scan(&is)
+		if n != c.want || is != c.is {
+			t.Errorf("change %d: %d notifications and %q, want %d and %q", i, n, is, c.want, c.is)
+		}
+	}
+	two.now = &followed{sched: start + 4200, est: start + 4200}
+	if n := changeNote(two, two, "missed", -60)("en"); n.URL != "/#/p?at=1800004260&from=s%3A8507000&to=s%3A8503000" || !strings.Contains(n.Body, "miss the IC 8 at") {
+		t.Error(n)
+	}
+	if n := changeNote(two, two, "tight", 185)("fr"); !strings.HasSuffix(n.Body, ": 3 min.") {
+		t.Error(n)
+	}
+
 	status.Store(http.StatusGone)
 	a.push.send(ctx, user, time.Minute, note)
 	<-got

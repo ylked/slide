@@ -37,6 +37,7 @@
     <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.600-5.900L4 8.500M4 4v4.500h4.500M12 7.500V12l3 2"/></svg><div><h2 data-t="wLate"></h2><p data-t="wLateText"></p></div></li>
     <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4"/></svg><div><h2 data-t="wFollow"></h2><p data-t="wFollowText"></p></div></li>
     <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.800 20h18.400zM12 10v4.500m0 2.500v.1"/></svg><div><h2 data-t="wLines"></h2><p data-t="wLinesText"></p></div></li>
+    <li><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/></svg><div><h2 data-t="wPlan"></h2><p data-t="wPlanText"></p></div></li>
     <li><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg><div><h2 data-t="wYours"></h2><p data-t="wYoursText"></p></div></li>
   </ul>
   <footer><a href="https://github.com/ylked/slide" target="_blank" rel="noopener"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.500 7-5 5 5 5m7-10 5 5-5 5"/></svg><span data-t="sourceCode"></span></a><p><span data-t="source"></span> <a href="https://opentransportdata.swiss" target="_blank" rel="noopener">opentransportdata.swiss</a></p></footer>
@@ -54,6 +55,21 @@
       <ul id="favs"></ul>
       <div id="no-favs" class="empty" hidden><p data-t="noFavorites"></p><a class="primary" href="#/search" data-t="search"></a></div>
       <button id="edit" class="more" hidden></button>
+    </section>
+    <section id="pane-plan" hidden>
+      <div class="card ends">
+        <button id="p-from" data-end="from"><small data-t="from"></small><span></span></button>
+        <button id="p-to" data-end="to"><small data-t="to"></small><span></span></button>
+        <button id="p-swap" class="round flat" data-label="swap"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4v15m0 0-4-4m4 4 4-4M16 20V5m0 0-4 4m4-4 4 4"/></svg></button>
+      </div>
+      <div class="leaving"><div class="switch" role="group" data-label="chooseTime"><button id="p-dep" data-t="departAt"></button><button id="p-arr" data-t="arriveBy"></button></div>
+        <label class="time chip"><span id="p-when"></span><input id="p-at" type="datetime-local" data-label="chooseTime"></label><button id="p-now" class="chip" data-t="now" hidden></button></div>
+      <button id="p-earlier" class="more" data-t="earlierTrips" hidden></button>
+      <ul id="plans"></ul>
+      <p id="p-status" class="empty" role="status" hidden></p>
+      <button id="p-later" class="more" data-t="laterTrips" hidden></button>
+      <h2 id="p-recent-title" class="section" data-t="recentTrips" hidden></h2>
+      <ul id="p-recent" class="card stations" hidden></ul>
     </section>
     <section id="pane-follow" hidden>
       <div id="push-card" class="card push-card">
@@ -77,7 +93,7 @@
     </section>
   </main>
   <nav class="dock">
-    <div class="tabs glass"><button id="tab-favs" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg><span data-t="favorites"></span></button><button id="tab-near" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4 4 10.6l7 2.4 2.4 7z"/></svg><span data-t="nearby"></span></button><button id="tab-follow" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4"/></svg><span data-t="follow"></span></button></div>
+    <div class="tabs glass"><button id="tab-favs" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg><span data-t="favorites"></span></button><button id="tab-near" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4 4 10.6l7 2.4 2.4 7z"/></svg><span data-t="nearbyTab"></span></button><button id="tab-plan" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/></svg><span data-t="plan"></span></button><button id="tab-follow" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4"/></svg><span data-t="follow"></span></button></div>
     <a id="go-search" class="round glass big" href="#/search" data-label="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></svg></a>
   </nav>
 </div>
@@ -97,7 +113,7 @@
 <div id="station" class="view" hidden>
   <div class="sky" aria-hidden="true"></div>
   <header class="top"><button class="round" data-back data-label="back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><h2 class="mini" aria-hidden="true"></h2><button id="star" class="round" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/></svg></button></header>
-  <div class="hero"><div id="s-modes" class="pictos"></div><h1 id="s-name"></h1><a id="walk" class="pillbtn" target="_blank" rel="noopener" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="4.3" r="1.6"/><path d="m9 21 2.5-6L9.500 12.500 11 8l3.500 3 3 1M14 21l-1-4-1.500-2M7 11.500 11 8"/></svg><span></span></a></div>
+  <div class="hero"><div id="s-modes" class="pictos"></div><h1 id="s-name"></h1><a id="walk" class="pillbtn" target="_blank" rel="noopener" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="13" cy="4.3" r="1.6"/><path d="m9 21 2.5-6L9.500 12.500 11 8l3.500 3 3 1M14 21l-1-4-1.500-2M7 11.500 11 8"/></svg><span></span></a><a id="go-there" class="pillbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/></svg><span data-t="goThere"></span></a></div>
   <p class="notice" data-banner hidden></p>
   <main>
     <div class="switch" role="group" data-label="display"><button id="by-time" data-t="byTime"></button><button id="by-line" data-t="byLine"></button></div>
@@ -127,9 +143,17 @@
     <p id="t-status" class="hint" role="status" hidden></p>
     <p id="t-now" class="now-card" hidden></p>
     <div id="t-alerts" class="alerts open"></div>
+    <ul id="t-services" class="services" data-label="onBoard" hidden></ul>
     <div class="card route"><ol id="t-stops"></ol><span id="marker" aria-hidden="true" hidden></span></div>
   </main>
 </div>
+
+<dialog id="picker" closedby="any" aria-labelledby="picker-title">
+  <div class="row"><h1 id="picker-title"></h1><button type="button" class="text" data-close data-t="cancel"></button></div>
+  <input id="p-q" type="search" enterkeyhint="search" autocomplete="off" autocorrect="off" spellcheck="false" aria-controls="p-results" autofocus>
+  <ul id="p-results" class="stations"></ul>
+  <p id="p-hint" class="hint" role="status" hidden></p>
+</dialog>
 
 <dialog id="sheet" closedby="any" aria-labelledby="sheet-title">
   <h1 id="sheet-title" data-t="followTrip"></h1>
@@ -137,7 +161,7 @@
   <label class="field"><span data-t="boardAt"></span><select id="f-from"></select></label>
   <label class="field"><span data-t="alightAt"></span><select id="f-alight"></select></label>
   <label class="field"><span data-t="remind"></span><select id="f-lead"></select></label>
-  <fieldset><legend data-t="repeat"></legend><div id="f-days" class="days"></div><p id="f-days-text" class="hint"></p></fieldset>
+  <fieldset id="f-repeat"><legend data-t="repeat"></legend><div id="f-days" class="days"></div><p id="f-days-text" class="hint"></p></fieldset>
   <p id="sheet-error" class="hint bad" role="alert" hidden></p>
   <div class="actions"><button id="f-remove" type="button" class="text danger" data-t="unfollow" hidden></button><button id="f-cancel" type="button" class="text" data-t="cancel"></button><button id="f-save" type="button" class="primary" data-t="saveFollow"></button></div>
 </dialog>

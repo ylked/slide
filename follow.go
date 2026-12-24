@@ -35,6 +35,9 @@ type followTrip struct {
 	JKey     int64       `json:"-"`
 	Skip     int32       `json:"-"` // service day on which another run was taken instead
 	State    followState `json:"-"`
+	Chain    string      `json:"chain,omitempty"` // the rides of one journey share it
+	Walk     int32       `json:"walk,omitempty"`  // seconds needed to change to it
+	now      *followed
 }
 
 // followState remembers what was already said about the current run.
@@ -46,7 +49,8 @@ type followState struct {
 	Canceled bool     `json:"canceled,omitempty"`
 	Alighted bool     `json:"alighted,omitempty"`
 	Alerts   []string `json:"alerts,omitempty"`
-	From     []string `json:"from,omitempty"` // runs switched away from, to find the way back
+	Change   string   `json:"change,omitempty"` // trouble with getting here from the ride before
+	From     []string `json:"from,omitempty"`   // runs switched away from, to find the way back
 }
 
 // followed is a run resolved in the timetable, with its current predictions.
@@ -62,7 +66,9 @@ type followed struct {
 	alightSched, alight int64
 	to                  int // where the ride ends: the stop to get off at, or the last one
 	live                *Live
-	planned             bool // the train is known to use its planned platform, unless changed
+	load                int
+	side                string // of the doors at the stop to get off
+	planned             bool   // the train is known to use its planned platform, unless changed
 	actual              func(i int, platform string, changed bool) (string, bool, bool)
 }
 
@@ -77,7 +83,7 @@ func (v *followed) arrived() int64 {
 // A finished single trip stays on the list this long after its arrival.
 const keepFinished = 30 * 60
 
-const followColumns = `id, user_id, station, name, line, mode, head, dep, weekdays, lead, alight, day, jkey, skip, state`
+const followColumns = `id, user_id, station, name, line, mode, head, dep, weekdays, lead, alight, day, jkey, skip, chain, walk, state`
 
 func (a *App) followTrips(ctx context.Context, where string, args ...any) ([]*followTrip, error) {
 	rows, err := a.db.Query(ctx, `SELECT `+followColumns+` FROM follow_trips `+where+` ORDER BY dep, id`, args...)
@@ -87,7 +93,7 @@ func (a *App) followTrips(ctx context.Context, where string, args ...any) ([]*fo
 	var out []*followTrip
 	var t followTrip
 	var state []byte
-	_, err = pgx.ForEachRow(rows, []any{&t.ID, &t.User, &t.Station, &t.Name, &t.Line, &t.Mode, &t.Head, &t.Dep, &t.Weekdays, &t.Lead, &t.Alight, &t.Day, &t.JKey, &t.Skip, &state}, func() error {
+	_, err = pgx.ForEachRow(rows, []any{&t.ID, &t.User, &t.Station, &t.Name, &t.Line, &t.Mode, &t.Head, &t.Dep, &t.Weekdays, &t.Lead, &t.Alight, &t.Day, &t.JKey, &t.Skip, &t.Chain, &t.Walk, &state}, func() error {
 		c := t
 		c.State = followState{}
 		out = append(out, &c)
@@ -218,6 +224,7 @@ func (a *App) current(ctx context.Context, f *Feed, t *followTrip, o *occurrence
 		var known bool
 		v.platform, v.changed, known = v.actual(int(o.stop), v.platform, v.changed)
 		v.planned = known && !v.changed
+		v.load = a.plat.at(t.Station, o.trip.Number, v.sched).Load
 	}
 	arrival := func(i int) (int64, int64) {
 		sched := base + int64(o.trip.Stops[i].Arr)
@@ -232,6 +239,7 @@ func (a *App) current(ctx context.Context, f *Feed, t *followTrip, o *occurrence
 			if st := &f.Stations[f.Stops[o.trip.Stops[i].Stop].Station]; st.ID == t.Alight {
 				v.alightName, v.to = st.Name, i
 				v.alightSched, v.alight = arrival(i)
+				v.side = a.plat.at(t.Alight, o.trip.Number, v.alightSched).Side
 				break
 			}
 		}
@@ -372,6 +380,7 @@ func (a *App) checkTrips(ctx context.Context) {
 			log.Printf("followed trip %d: %v", t.ID, err)
 		}
 	}
+	a.checkChanges(ctx, f, list, now.Unix())
 }
 
 func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Time) error {
@@ -396,6 +405,7 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 		if err != nil {
 			return err
 		}
+		t.now = v
 		if once && n > v.arrived()+keepFinished {
 			return a.forget(ctx, t)
 		}
@@ -565,6 +575,7 @@ type arrivalJSON struct {
 	Changed  bool   `json:"platformChanged,omitempty"`
 	Skipped  bool   `json:"skipped,omitempty"`
 	Terminus bool   `json:"terminus,omitempty"` // no stop was chosen
+	Side     string `json:"side,omitempty"`     // where the doors open
 }
 
 type rideStop struct {
@@ -593,6 +604,9 @@ func (v *followed) ride(f *Feed, trip *Trip) (*arrivalJSON, []rideStop) {
 		}
 		if v.actual != nil {
 			x.Platform, x.Changed, _ = v.actual(i, x.Platform, x.Changed)
+		}
+		if i == v.to {
+			x.Side = v.side
 		}
 		if !x.Skipped || i == v.to {
 			stops = append(stops, rideStop{x.Name, x.Est})
@@ -841,7 +855,7 @@ func (a *App) getFollows(w http.ResponseWriter, r *http.Request, f *Feed) {
 			j.Ended = until < now.Unix()-120
 			ref := tripRef(v.key)
 			d := &Departure{ID: fmt.Sprint(ref, "-", v.stop), Trip: ref, Stop: v.stop, Line: t.Line, Mode: t.Mode, To: t.Head, Sched: v.sched, Est: v.est,
-				Delay: v.delay, Platform: v.platform, Changed: v.changed, Status: "scheduled", Look: v.look, key: v.key, trip: o.trip.Idx}
+				Delay: v.delay, Platform: v.platform, Changed: v.changed, Load: v.load, Status: "scheduled", Look: v.look, key: v.key, trip: o.trip.Idx}
 			if v.off {
 				d.Status = "canceled"
 			} else if v.delay != nil {
@@ -966,7 +980,11 @@ func (a *App) editFollowTrip(w http.ResponseWriter, r *http.Request) {
 func (a *App) deleteFollow(table string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		if _, err := a.db.Exec(r.Context(), `DELETE FROM `+table+` WHERE id=$1 AND user_id=$2`, id, userOf(r).ID); err != nil {
+		which := `id=$1`
+		if table == "follow_trips" && r.URL.Query().Get("all") != "" { // the whole journey
+			which = `(id=$1 OR chain<>'' AND chain=(SELECT chain FROM follow_trips WHERE id=$1 AND user_id=$2))`
+		}
+		if _, err := a.db.Exec(r.Context(), `DELETE FROM `+table+` WHERE `+which+` AND user_id=$2`, id, userOf(r).ID); err != nil {
 			serverError(w, r, err)
 			return
 		}

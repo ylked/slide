@@ -41,8 +41,8 @@ func TestPlatforms(t *testing.T) {
 		t.Fatal(q, err)
 	}
 	p.store(q)
-	p.quays[quayKey{"8503000", "3265", at("2026-12-24 11:08").Unix()}] = "13" // may be older than a day when this runs
-	p.quays[quayKey{"8503000", "2264", at("2026-12-24 11:08").Unix()}] = ""
+	p.quays[quayKey{"8503000", "3265", at("2026-12-24 11:08").Unix()}] = quay{Actual: "13"} // may be older than a day when this runs
+	p.quays[quayKey{"8503000", "2264", at("2026-12-24 11:08").Unix()}] = quay{}
 	sched := at("2026-12-24 11:08").Unix()
 	d := Departure{Mode: "train", Number: "3265", Platform: "12", Sched: sched}
 	if p.fix(&d, "8503000"); d.Platform != "13" || !d.Changed {
@@ -54,8 +54,8 @@ func TestPlatforms(t *testing.T) {
 	if x, changed, known := p.actual("8503000", "9999", sched, "3", true); x != "3" || !changed || known {
 		t.Error("an unknown train keeps what the feed said", x, changed, known)
 	}
-	r, err := parseRun([]byte(ojpRun), "715", &Feed{})
-	if err != nil || len(r) != 3 || r[quayKey{"8507000", "715", at("2026-12-24 11:27").Unix()}] != "5" || r[quayKey{"8507000", "715", at("2026-12-24 11:31").Unix()}] != "5" {
+	r, _, err := parseRun([]byte(ojpRun), "715", &Feed{})
+	if err != nil || len(r) != 3 || r[quayKey{"8507000", "715", at("2026-12-24 11:27").Unix()}].Actual != "5" || r[quayKey{"8507000", "715", at("2026-12-24 11:31").Unix()}].Actual != "5" {
 		t.Error(r, err)
 	}
 }

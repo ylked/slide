@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS follow_trips (
   dep int NOT NULL, weekdays int NOT NULL, lead int NOT NULL, alight text NOT NULL,
   day int NOT NULL, jkey bigint NOT NULL, state jsonb NOT NULL DEFAULT '{}');
 ALTER TABLE follow_trips ADD COLUMN IF NOT EXISTS skip int NOT NULL DEFAULT 0;
+ALTER TABLE follow_trips ADD COLUMN IF NOT EXISTS chain text NOT NULL DEFAULT '';
+ALTER TABLE follow_trips ADD COLUMN IF NOT EXISTS walk int NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS follow_lines (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   user_id bigint NOT NULL REFERENCES users ON DELETE CASCADE,

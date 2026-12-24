@@ -135,6 +135,7 @@ function departureRow(d, mode, here) {
   else sub.append(el('time', 'planned', clock(d.sched)), ' ', delayTag(d));
   if (d.platform) sub.append(el('span', d.platformChanged ? 'plat changed' : 'plat', t(d.mode === 'train' ? 'platform' : 'stopPoint', { p: d.platform })));
   if (d.status === 'added') sub.append(el('span', 'plat', t('added')));
+  if (d.load && mode !== 'past' && !off) sub.append(load(d.load));
   if (d.alert) sub.append(el('strong', 'note', t('message')));
 
   a.append(badge(d.line, d.mode, d.look), el('span', 'to', el('span', 'dest', d.to), sub), countdown(d, mode));
@@ -241,7 +242,11 @@ function setSky(s) {
 }
 
 const weekdayIndex = s => ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(new Intl.DateTimeFormat('en', { weekday: 'short', timeZone: 'Europe/Zurich' }).format(s * 1000));
-const TABS = ['favs', 'near', 'follow'];
+const TABS = ['favs', 'near', 'plan', 'follow'];
+const PATHS = {
+  route: '<circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/>',
+  stay: '<path d="M5 12h13m0 0-5-5m5 5-5 5"/>',
+};
 
 // --- home -------------------------------------------------------------------
 
@@ -261,11 +266,13 @@ const home = {
       $('tab-' + x).setAttribute('aria-pressed', x === tab);
       $('pane-' + x).hidden = x !== tab;
     }
-    $('home-title').textContent = $('home').querySelector('.mini').textContent = t({ favs: 'favorites', near: demo ? 'demoStops' : 'nearby', follow: 'follow' }[tab]);
+    $('home-title').textContent = $('home').querySelector('.mini').textContent = t({ favs: 'favorites', near: demo ? 'demoStops' : 'nearby', plan: 'plan', follow: 'follow' }[tab]);
     follow.draw();
+    plan.draw();
   },
   async refresh() {
     follow.refresh();
+    if (this.tab === 'plan') plan.refresh();
     try {
       const r = await api('/favorites?departures=1');
       this.favs = r.favorites;
@@ -277,6 +284,7 @@ const home = {
   draw() {
     setSky(now());
     follow.draw();
+    plan.draw();
     $('today').textContent = `${longDay(now())}, ${clock(now())}`;
     $('no-favs').hidden = this.favs.length > 0 || !this.loaded;
     $('edit').hidden = !this.favs.length;
@@ -423,6 +431,8 @@ const follow = {
   card(f) {
     const d = f.next;
     const li = el('li', 'card fav follow');
+    const link = this.change(f);
+    if (link) li.append(link);
     const button = (key, name) => { const b = el('button', 'text', t(key)); b.dataset[name] = f.id; return b; };
     if (!d) {
       li.append(el('div', 'fav-name', badge(f.line, f.mode, null), el('span', 'to', el('span', 'dest', f.to), el('span', 'fav-line', f.name))),
@@ -448,6 +458,15 @@ const follow = {
     li.append(el('p', 'foot', el('span', '', when), f.ended ? button('remove', 'unfollow') : button(riding && f.arrive.terminus ? 'chooseStop' : 'editFollow', 'edit')));
     return li;
   },
+  /** For a later ride of a journey: whether there is time to change to it. */
+  change(f) {
+    if (!f.chain || !f.next || f.next.est < now()) return null;
+    const prev = this.trips.filter(x => x.chain === f.chain && x.next && x.next.sched < f.next.sched).sort((a, b) => b.next.sched - a.next.sched)[0];
+    if (!prev?.arrive) return null;
+    const left = f.next.est - prev.arrive.est, planned = f.next.sched - prev.arrive.sched, walk = f.walk ?? 0;
+    const state = left < Math.min(60, planned) ? 'missedChange' : left < walk && left <= planned - 60 ? 'broken' : '';
+    return el('p', 'change' + (state ? ' risk' : ''), icon(WALK), el('span', '', [state && t(state), t('changeTime', { n: mins(left) }), walk >= 60 && (state || walk <= left) && t('needs', { n: Math.ceil(walk / 60) })].filter(Boolean).join(' · ')));
+  },
   /** On board, only what lies ahead matters: when it arrives, the next stop, how many are left. */
   ride(li, f, off) {
     const d = f.next, a = f.arrive;
@@ -465,7 +484,7 @@ const follow = {
     const ahead = (f.stops ?? []).filter(s => s.est > now());
     const last = ahead.length <= 1;
     const info = el('p', 'ahead', el('strong', last && !a.terminus ? 'good' : '', last ? t(a.terminus ? 'lastStop' : 'offNext') : t('towards', { s: nearName(ahead[0].name, a.name) })),
-      last ? null : el('span', 'quiet', t('stopsLeft', { n: ahead.length })));
+      last ? a.side && el('span', '', t('side_' + a.side)) : el('span', 'quiet', t('stopsLeft', { n: ahead.length })));
     const bar = el('span', 'progress', el('i'));
     bar.firstChild.style.width = Math.round(Math.min(1, Math.max(0, (now() - d.est) / Math.max(1, a.est - d.est))) * 100) + '%';
     li.append(info, bar);
@@ -531,6 +550,7 @@ const follow = {
       return b;
     }));
     this.daysText();
+    $('f-repeat').hidden = !!item?.chain;
     $('f-remove').hidden = !item;
     $('f-cancel').hidden = !!item;
     $('f-save').textContent = t(item ? 'done' : 'saveFollow');
@@ -567,10 +587,283 @@ const follow = {
   },
   async remove() {
     try {
-      await api('/follows/trips/' + this.sheet.item.id, { method: 'DELETE' });
+      await api(`/follows/trips/${this.sheet.item.id}?all=1`, { method: 'DELETE' }); // a journey goes as a whole
       $('sheet').close();
       await this.refresh();
     } catch { status($('sheet-error'), t('failed')); }
+  },
+};
+
+// --- journeys ---------------------------------------------------------------
+
+const WALK = '<circle cx="13" cy="4.300" r="1.600"/><path d="m9 21 2.500-6-2-2.500L11 8l3.500 3 3 1M14 21l-1-4-1.500-2M7 11.500 11 8"/>';
+const SPOT = '<path d="M12 21s6.500-6 6.500-11a6.500 6.500 0 0 0-13 0c0 5 6.500 11 6.500 11z"/><circle cx="12" cy="10" r="2.300"/>';
+const ARROW = '<path d="M20 4 4 10.600l7 2.400 2.400 7z"/>';
+/** How full a train is, as on Swiss timetables: one to three people. */
+const load = n => {
+  if (!n) return null;
+  const x = el('span', 'load l' + n, icon([4, 12, 20].map((x, i) => `<g class="${i < n ? 'in' : ''}"><circle cx="${x}" cy="7" r="2.600"/><path d="M${x - 3.200} 19v-4.500a3.200 3.200 0 0 1 6.400 0V19z"/></g>`).join('')));
+  x.setAttribute('role', 'img');
+  x.setAttribute('aria-label', t('load' + n));
+  x.title = t('load' + n);
+  return x;
+};
+const mins = s => Math.max(0, Math.floor(s / 60));
+const spell = s => { const m = Math.round(s / 60); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+const ME = { me: true };
+
+const plan = {
+  from: ME, to: null, at: null, by: 'dep', trips: [], open: new Set(), state: 'idle', got: 0,
+
+  /** From a link or a notification: #/p?from=s:8503000&to=s:8507000 */
+  async load(params) {
+    const key = String(params);
+    if (key === this.key) return;
+    this.key = key;
+    const end = async v => {
+      if (!v) return null;
+      const [, id] = v.match(/^s:(.+)$/) ?? [];
+      if (!id) return null;
+      const known = [...home.favs.map(f => ({ id: f.station, name: f.name, modes: f.modes })), ...(store.get('recent') ?? [])].find(x => x.id === id) ?? await api('/stations/' + encodeURIComponent(id)).catch(() => null);
+      return known && { id, name: known.name, modes: known.modes };
+    };
+    const [from, to] = await Promise.all([end(params.get('from')), end(params.get('to'))]);
+    Object.assign(this, { from: from ?? ME, to, at: +params.get('at') || null, by: params.get('by') === 'arr' ? 'arr' : 'dep' });
+    this.search();
+  },
+  title: p => !p ? '' : p.me ? t('myPlace') : p.name,
+  async param(p) {
+    if (!p.me) return p.id ? 's:' + p.id : `g:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+    if (!home.pos || Date.now() - home.posAt > 120000) {
+      await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(x => { home.pos = x.coords; home.posAt = Date.now(); store.set('located', true); ok(); }, no, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }));
+    }
+    return `g:${home.pos.latitude.toFixed(4)},${home.pos.longitude.toFixed(4)}`;
+  },
+  /** Starts over, after any change of the question. */
+  search() {
+    Object.assign(this, { trips: [], got: 0, state: this.to ? 'loading' : 'idle', more: true });
+    this.open.clear();
+    this.draw();
+    if (this.to) this.fetch();
+  },
+  async fetch(way) {
+    if (!this.to || !this.from) return;
+    this.req?.abort();
+    const { signal } = this.req = new AbortController();
+    const list = this.trips;
+    try {
+      const q = new URLSearchParams({ from: await this.param(this.from), to: await this.param(this.to) });
+      if (signal.aborted) return;
+      let at = this.at, by = this.by;
+      if (way === 'later') { at = Math.max(...list.map(x => x.dep)) + 60; by = 'dep'; }
+      if (way === 'earlier') { at = Math.min(...list.map(x => x.dep)); by = 'dep'; q.set('dir', 'earlier'); }
+      if (at) q.set('at', at);
+      if (by === 'arr') q.set('by', by);
+      const r = await api('/plan?' + q, { signal });
+      if (signal.aborted) return;
+      const all = new Map(this.trips.map(x => [x.id, x]));
+      for (const x of r.trips) all.set(x.id, x);
+      this.trips = [...all.values()].sort((a, b) => a.dep - b.dep || a.arr - b.arr);
+      if (way && !r.trips.length) this.more = false;
+      if (!way) {
+        this.got = now();
+        const same = (a, b) => this.title(a) === this.title(b);
+        const pair = { from: this.from, to: this.to };
+        store.set('plans', [pair, ...(store.get('plans') ?? []).filter(x => !(same(x.from, pair.from) && same(x.to, pair.to)))].slice(0, 6));
+      }
+      this.state = this.trips.length ? 'ok' : 'none';
+    } catch (e) {
+      if (signal.aborted) return;
+      if (!list.length) this.state = e.code === 1 ? 'denied' : e.code ? 'lost' : e.status === 429 ? 'busy' : e.status === 501 ? 'off' : 'failed';
+      this.got = now(); // not again before the next round
+    }
+    this.draw();
+  },
+  refresh() { if (this.to && this.state !== 'loading' && now() - this.got > 55) this.fetch(); },
+  draw() {
+    if ($('pane-plan').hidden) return;
+    for (const k of ['from', 'to']) {
+      const b = $('p-' + k);
+      b.lastElementChild.textContent = this.title(this[k]) || t(k === 'to' ? 'whereTo' : 'whereFrom');
+      b.classList.toggle('blank', !this[k]);
+    }
+    $('p-dep').setAttribute('aria-pressed', this.by === 'dep');
+    $('p-arr').setAttribute('aria-pressed', this.by === 'arr');
+    $('p-when').textContent = this.at ? `${dayName(this.at, now())} ${clock(this.at)}` : t('now');
+    $('p-now').hidden = !this.at;
+    if (document.activeElement !== $('p-at')) $('p-at').value = toLocal(this.at ?? now());
+    const list = this.trips.filter(x => this.at || x.dep > now() - 90 || this.open.has(x.id));
+    patch($('plans'), this.state === 'loading' ? skeleton(4) : list.map(x => [x.id, () => this.card(x)]));
+    $('plans').classList.toggle('card', this.state === 'loading');
+    const text = { idle: 'planEmpty', none: 'noPlans', busy: 'planBusy', off: 'planOff', failed: 'planFailed', denied: 'locationDenied', lost: 'locationFailed' }[this.state];
+    status($('p-status'), text ? t(text) : '');
+    for (const x of ['earlier', 'later']) $('p-' + x).hidden = this.state !== 'ok' || !this.more;
+    const recent = this.state === 'idle' ? store.get('plans') ?? [] : [];
+    $('p-recent').hidden = $('p-recent-title').hidden = !recent.length;
+    $('p-recent').replaceChildren(...recent.map((x, i) => {
+      const b = el('button', 'stop', icon(PATHS.route), el('span', 'to', el('span', 'fav-line', this.title(x.from)), el('span', 'dest', this.title(x.to))));
+      b.dataset.recent = i;
+      return el('li', '', b);
+    }));
+  },
+  when(p, cls = '') {
+    const m = late(p.delay);
+    return el('span', 'at ' + cls, el('time', '', clock(p.sched)), m ? el('strong', m > 0 ? 'bad' : 'good', minutes(m) + '′') : null);
+  },
+  plat: (p, mode) => p.platform ? el('span', p.platformChanged ? 'plat changed' : 'plat', t(mode === 'train' ? 'platform' : 'stopPoint', { p: p.platform })) : null,
+  rides: x => x.legs.filter(l => l.kind === 'ride'),
+  followed(x) { const r = this.rides(x); return r.length && follow.trips.find(f => f.chain && f.next?.trip === r[0].trip); },
+  /** What happens between two rides: how long there is, and how long it takes. */
+  changes(x) {
+    const out = [];
+    let prev = null, walk = 0, stay = false;
+    for (const l of x.legs) {
+      if (l.kind !== 'ride') { walk += l.secs; stay ||= !!l.stay; continue; }
+      if (prev) {
+        const left = l.from.est - prev.to.est, planned = l.from.sched - prev.to.sched;
+        out.push({ to: l, walk, stay, left, state: stay ? '' : left < Math.min(60, planned) ? 'missed' : left < walk && left <= planned - 60 ? 'tight' : '' });
+      }
+      prev = l; walk = 0; stay = false;
+    }
+    return out;
+  },
+  card(x) {
+    const open = this.open.has(x.id), rides = this.rides(x), first = rides[0], last = rides.at(-1), ch = this.changes(x);
+    const missed = x.broken || ch.some(c => c.state === 'missed'), tight = ch.some(c => c.state === 'tight');
+    const li = el('li', 'card journey' + (x.canceled ? ' off' : ''));
+    const wait = Math.floor((x.dep - now()) / 60);
+    const strip = el('span', 'strip', ...x.legs.flatMap(l => l.kind === 'ride' ? [badge(l.line, l.mode, l.look)]
+      : l.kind === 'walk' && l.secs >= 60 ? [el('span', 'foot-leg', icon(WALK), String(mins(l.secs)))] : []));
+    // From door to door. When and where the first vehicle leaves is told below.
+    const start = first && first === x.legs[0] ? this.when(first.from, 'main') : el('span', 'at main', el('time', '', clock(x.dep)));
+    const end = first && last === x.legs.at(-1) ? this.when(last.to, 'main') : el('span', 'at main', el('time', '', clock(x.arr)));
+    const head = el('button', 'jhead', el('span', 'span', start, el('i'), end),
+      !this.at && wait >= 0 && wait < 60 && !x.canceled ? el('span', 'go-in', el('small', 'quiet', t('goIn')), el('span', 'big', wait < 1 ? '<1' : String(wait), el('small', '', t('min')))) : el('span', ''),
+      strip,
+      first && first !== x.legs[0] ? el('span', 'sub', el('span', '', t('startAt', { t: clock(first.from.sched), s: first.from.name })), late(first.from.delay) ? delayTag({ ...first.from, status: 'live' }) : null, this.plat(first.from, first.mode)) : null,
+      el('span', 'sub', el('span', '', spell(x.arr - x.dep)), el('span', '', !first ? t('noRide') : ch.length === 0 ? t('direct') : ch.length === 1 ? t('change1') : t('changeN', { n: ch.length })),
+        first && first === x.legs[0] ? this.plat(first.from, first.mode) : null, load(Math.max(0, ...rides.map(l => l.load ?? 0))),
+        x.canceled ? el('strong', 'bad', t('canceled')) : missed || tight ? el('strong', 'bad', t(missed ? 'missedChange' : 'broken')) : null));
+    head.dataset.open = x.id;
+    head.setAttribute('aria-expanded', open);
+    li.append(head);
+    if (open) li.append(this.detail(x, ch));
+    return li;
+  },
+  detail(x, ch) {
+    const box = el('div', 'legs');
+    const spot = (p, l, side) => el('div', 'leg-stop', this.when(p), el('span', 'dest', p.name), this.plat(p, l.mode), side && el('span', 'side', t('side_' + side)));
+    x.legs.forEach((l, i) => {
+      if (l.kind === 'ride') {
+        const c = ch.find(c => c.to === l);
+        if (c) {
+          const from = x.legs.slice(0, i).findLast(o => o.kind === 'ride').to;
+          const moved = from.station !== l.from.station;
+          box.append(el('p', 'leg-change' + (c.state ? ' bad' : ''), icon(c.stay ? PATHS.stay : WALK), el('span', '', c.stay ? t('stay')
+            : [t(moved ? 'walkTo' : 'changeAt', { s: l.from.name }), t('changeTime', { n: mins(c.left) }), c.walk >= 60 && (c.state || c.walk <= c.left) && t('needs', { n: Math.ceil(c.walk / 60) })].filter(Boolean).join(' · '))));
+        }
+        const ride = el(l.trip ? 'a' : 'div', 'leg-ride', badge(l.line, l.mode, l.look), el('span', 'to', el('span', '', '→ ' + l.head),
+          el('span', 'sub', l.canceled ? el('strong', 'bad', t('canceled')) : null, el('span', '', l.between ? t(l.between === 1 ? 'between1' : 'betweenN', { n: l.between }) : t('between0')), load(l.load))));
+        if (l.trip) ride.href = `#/t/${l.trip}?s=${l.stop}`;
+        box.append(el('div', 'leg ' + l.mode, spot(l.from, l), ride, spot(l.to, l, l.side)));
+      } else if ((i === 0 || i === x.legs.length - 1) && l.secs >= 60) {
+        const p = i === x.legs.length - 1 ? { ...l.to, name: l.to.station ? l.to.name : this.title(this.to) } : l.to;
+        const a = el('a', 'leg-change', icon(WALK), el('span', '', `${i === 0 ? clock(x.dep) + ' · ' : ''}${t('walkTo', { s: p.name })} · ${mins(l.secs)} min`));
+        const at = this.to && !this.to.id && !this.to.me && i ? this.to : p;
+        if (at.lat) { a.href = `https://maps.apple.com/?daddr=${at.lat},${at.lon}&dirflg=w`; a.target = '_blank'; a.rel = 'noopener'; }
+        box.append(a);
+      }
+    });
+    const rides = this.rides(x), can = rides.length && rides.every(l => l.trip) && !x.canceled;
+    const acts = el('div', 'leg-acts');
+    if (can) {
+      const on = this.followed(x), b = el('button', 'primary' + (on ? ' soft' : ''), t(on ? 'followingJourney' : 'followJourney'));
+      b.dataset.go = x.id;
+      b.disabled = !!this.busy;
+      acts.append(b);
+    }
+    if (navigator.share) { const b = el('button', 'text', t('share')); b.dataset.share = x.id; acts.append(b); }
+    box.append(acts);
+    return box;
+  },
+  async toggleFollow(id) {
+    const x = this.trips.find(o => o.id === id), on = this.followed(x);
+    // Asked first, while the tap still counts as one.
+    const allowed = on || push.on ? null : push.enable().catch(e => console.warn(e));
+    this.busy = true;
+    this.draw();
+    try {
+      if (on) await api(`/follows/trips/${on.id}?all=1`, { method: 'DELETE' });
+      else {
+        const ch = this.changes(x), before = x.legs[0].kind === 'ride' ? 0 : mins(x.legs[0].secs);
+        await api('/follows/journey', { method: 'POST', body: { lead: Math.min(90, (store.get('lead') || 10) + before),
+          legs: this.rides(x).map(l => ({ trip: l.trip, stop: l.stop, alight: l.to.station, walk: ch.find(c => c.to === l)?.stay ? 0 : ch.find(c => c.to === l)?.walk ?? 0 })) } });
+      }
+      await allowed;
+      await follow.refresh();
+    } catch (e) { console.warn(e); status($('p-status'), t('failed')); }
+    this.busy = false;
+    this.draw();
+  },
+  async share(id) {
+    const x = this.trips.find(o => o.id === id);
+    const text = [`${this.title(this.from)} → ${this.title(this.to)}`, ...this.rides(x).map(l => `${clock(l.from.est)} ${l.from.name}${l.from.platform ? ` (${t(l.mode === 'train' ? 'platform' : 'stopPoint', { p: l.from.platform })})` : ''} · ${l.line} · ${clock(l.to.est)} ${l.to.name}`)].join('\n');
+    await navigator.share({ text }).catch(() => {});
+  },
+  setTime(at, by = this.by) { Object.assign(this, { at, by }); this.search(); },
+  swap() { [this.from, this.to] = [this.to, this.from]; this.search(); },
+
+  // --- choosing a place
+  pick(end) {
+    this.end = end;
+    $('picker-title').textContent = t(end === 'to' ? 'whereTo' : 'whereFrom');
+    $('p-q').value = '';
+    this.find('');
+    $('picker').showModal();
+  },
+  options(list) {
+    this.found = list;
+    $('p-results').replaceChildren(...list.map((p, i) => {
+      const b = el('button', 'stop', p.modes ? el('span', 'pictos', ...p.modes.slice(0, 1).map(picto)) : el('span', 'spot', icon(p.me ? ARROW : SPOT)), el('span', 'dest', this.title(p)));
+      b.dataset.place = i;
+      return el('li', '', b);
+    }));
+  },
+  async find(q) {
+    this.finding?.abort();
+    clearTimeout(this.waiting);
+    q = q.trim();
+    status($('p-hint'));
+    const { signal } = this.finding = new AbortController();
+    const short = s => ({ id: s.id ?? s.station, name: s.name, modes: s.modes ?? [] });
+    if (!q) {
+      const used = (store.get('plans') ?? []).flatMap(x => [x.to, x.from]).filter(p => p && !p.me);
+      const all = [ME, ...used, ...home.favs.map(short), ...(store.get('recent') ?? []).map(short)];
+      return this.options(all.filter((p, i) => all.findIndex(o => this.title(o) === this.title(p)) === i).slice(0, 12));
+    }
+    try {
+      const at = home.pos ? `&lat=${home.pos.latitude.toFixed(3)}&lon=${home.pos.longitude.toFixed(3)}` : '';
+      const stops = (await api('/stations?q=' + encodeURIComponent(q) + at, { signal })).slice(0, 8).map(short);
+      if (signal.aborted) return;
+      this.options(stops);
+      if (q.length < 4) return stops.length || status($('p-hint'), t('noResults', { q }));
+      // Addresses cost a call elsewhere, so they wait for a pause in typing.
+      await new Promise(ok => { this.waiting = setTimeout(ok, 450); });
+      if (signal.aborted) return;
+      const places = await api('/places?q=' + encodeURIComponent(q), { signal }).catch(e => { if (signal.aborted) throw e; return []; });
+      if (signal.aborted) return;
+      const spots = places.filter(p => !stops.some(s => s.name === p.name)).slice(0, /\d/.test(q) ? 8 : 4);
+      this.options(/\d/.test(q) ? [...spots, ...stops] : [...stops.slice(0, spots.length ? 5 : 8), ...spots]); // a number means an address
+      if (!this.found.length) status($('p-hint'), t('noResults', { q }));
+    } catch (e) { if (!signal.aborted) status($('p-hint'), t('failed')); }
+  },
+  choose(p) {
+    const other = this.end === 'to' ? 'from' : 'to';
+    if (this[other] && this.title(this[other]) === this.title(p)) this[other] = this[this.end] ?? (p.me ? null : ME);
+    this[this.end] = p;
+    $('picker').close();
+    document.activeElement?.blur(); // the field it returns to needs no outline
+    this.search();
   },
 };
 
@@ -620,6 +913,7 @@ const station = {
         $('walk').hidden = true;
         const known = home.favs.find(f => f.station === id) ?? (store.get('recent') ?? []).find(r => r.id === id);
         this.name(known?.name ?? '');
+        $('go-there').href = '#/p?' + new URLSearchParams({ to: 's:' + id });
         $('s-modes').replaceChildren(...(known?.modes ?? []).map(picto));
         $('deps')._nodes = null;
         $('deps').replaceChildren();
@@ -884,6 +1178,9 @@ const station = {
 
 // --- trip -------------------------------------------------------------------
 
+// Codes of the national timetable worth telling, the most useful first.
+const SERVICES = ['FL', 'WR', 'MP', 'NF', 'PH', 'FA', 'FZ', 'RZ', 'BZ', 'VR', 'VB', 'R', 'FS', 'FW', '2'];
+
 const trip = {
   enter(ref, params) {
     setSky(now());
@@ -899,6 +1196,7 @@ const trip = {
       $('t-stops').replaceChildren();
       $('t-stops')._nodes = null;
       $('t-alerts').replaceChildren();
+      $('t-services').hidden = true;
       status($('t-status'), t('loading'));
     }
     this.from = s == null ? -1 : +s;
@@ -939,12 +1237,15 @@ const trip = {
     patch($('t-stops'), d.stops.map((s, i) => [i, () => {
       const useArr = i === last;
       const a = el('a', '', time(useArr ? s.arr : s.dep, useArr ? s.arrDelay : s.depDelay ?? s.arrDelay), el('span', 'node'),
-        el('span', 'to', el('span', 'dest', s.name), s.skipped || s.platform ? el('span', 'sub',
-          s.skipped ? el('strong', 'bad', t('skipped')) : el('span', s.platformChanged ? 'plat changed' : 'plat', t(d.mode === 'train' ? 'platform' : 'stopPoint', { p: s.platform }))) : null));
+        el('span', 'to', el('span', 'dest', s.name), s.skipped || s.platform || s.load ? el('span', 'sub',
+          s.skipped ? el('strong', 'bad', t('skipped')) : s.platform && el('span', s.platformChanged ? 'plat changed' : 'plat', t(d.mode === 'train' ? 'platform' : 'stopPoint', { p: s.platform })), i >= next && !s.skipped && !d.canceled ? load(s.load) : null) : null));
       if (!demo || demo.has(s.station)) a.href = '#/s/' + encodeURIComponent(s.station);
       return el('li', [i < next && !d.canceled && 'done', i === next && i > 0 && !d.canceled && 'next', i === this.from && 'mine', (s.skipped || d.canceled) && 'off'].filter(Boolean).join(' '), a);
     }]));
     $('t-alerts').replaceChildren(...d.alerts.map(alertBox));
+    const services = SERVICES.filter(s => d.services?.includes(s));
+    $('t-services').hidden = !services.length;
+    $('t-services').replaceChildren(...services.map(s => el('li', '', t('s_' + s))));
     this.drawVehicle(d, leaves, next);
     if (!this.scrolled) {
       this.scrolled = true;
@@ -1029,6 +1330,7 @@ function show(back) {
   $('login').hidden = true;
   for (const v of Object.keys(views)) $(v).hidden = v !== name;
   if (kind === 'follow' && !demo) home.tab = 'follow'; // from a notification
+  if (kind === 'p' && !demo) { home.tab = 'plan'; plan.load(new URLSearchParams(query)); }
   current = { name, hash: location.hash };
   views[name].enter(id && decodeURIComponent(id), new URLSearchParams(query));
   scrollTo(0, back ? scrolls.get(location.hash) ?? 0 : 0);
@@ -1117,6 +1419,28 @@ $('flines').addEventListener('click', e => {
   const b = e.target.closest('[data-unline]');
   if (b) api('/follows/lines/' + b.dataset.unline, { method: 'DELETE' }).then(() => follow.refresh(), console.warn);
 });
+for (const x of ['from', 'to']) $('p-' + x).addEventListener('click', () => plan.pick(x));
+$('p-swap').addEventListener('click', () => plan.swap());
+$('p-dep').addEventListener('click', () => plan.setTime(plan.at, 'dep'));
+$('p-arr').addEventListener('click', () => plan.setTime(plan.at ?? Math.ceil(now() / 300) * 300 + 3600, 'arr'));
+$('p-now').addEventListener('click', () => plan.setTime(null, 'dep'));
+$('p-at').addEventListener('change', e => { if (e.target.value) plan.setTime(fromLocal(e.target.value)); });
+$('p-later').addEventListener('click', () => plan.fetch('later'));
+$('p-earlier').addEventListener('click', () => plan.fetch('earlier'));
+$('p-q').addEventListener('input', e => plan.find(e.target.value));
+$('p-q').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && plan.found?.length) { e.preventDefault(); plan.choose(plan.found[0]); } });
+$('p-results').addEventListener('click', e => { const b = e.target.closest('[data-place]'); if (b) plan.choose(plan.found[+b.dataset.place]); });
+$('picker').querySelector('[data-close]').addEventListener('click', () => $('picker').close());
+$('p-recent').addEventListener('click', e => {
+  const b = e.target.closest('[data-recent]');
+  if (b) { Object.assign(plan, store.get('plans')[+b.dataset.recent], { at: null, by: 'dep' }); plan.search(); }
+});
+$('plans').addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (b?.dataset.open) { if (!plan.open.delete(b.dataset.open)) plan.open.add(b.dataset.open); plan.draw(); }
+  else if (b?.dataset.go) plan.toggleFollow(b.dataset.go);
+  else if (b?.dataset.share) plan.share(b.dataset.share);
+});
 $('t-follow').addEventListener('click', () => trip.openFollow());
 $('t-share').hidden = !navigator.share;
 $('t-share').addEventListener('click', () => trip.share());
@@ -1186,7 +1510,7 @@ $('logout').addEventListener('click', async () => {
   await push.disable().catch(() => {});
   const res = await fetch('/auth/logout', { method: 'POST' }).catch(() => null);
   if (!res?.ok) return;
-  for (const k of ['favs', 'recent']) localStorage.removeItem(k);
+  for (const k of ['favs', 'recent', 'plans']) localStorage.removeItem(k);
   location.replace('/');
 });
 
@@ -1196,6 +1520,8 @@ function applyLang() {
   $('lang').value = store.get('lang') ?? '';
   $('q').placeholder = t('search');
   $('q').setAttribute('aria-label', t('search'));
+  $('p-q').placeholder = t('placeHint');
+  $('p-q').setAttribute('aria-label', t('placeHint'));
   if (account) {
     $('account').textContent = demo ? t('demoNote') : t('signedAs', { n: account.name });
     const v = account.feed?.timetable;
@@ -1232,7 +1558,7 @@ if (demo) {
   $('tab-near').lastElementChild.dataset.t = 'demoStops';
   $('logout').dataset.t = 'signIn';
   $('logout').classList.remove('danger');
-  if (store.get('tab') === 'follow') home.tab = 'favs';
+  if (['follow', 'plan'].includes(store.get('tab'))) home.tab = 'favs';
 }
 applyLang();
 $('install').hidden = !!demo || matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;

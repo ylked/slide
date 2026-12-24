@@ -153,6 +153,9 @@ func (a *App) routes() http.Handler {
 			writeJSON(w, v)
 		}
 	}))
+	m.HandleFunc("GET /api/places", a.auth.require(a.getPlaces))
+	m.HandleFunc("GET /api/plan", a.withFeed(a.getPlan))
+	m.HandleFunc("POST /api/follows/journey", a.withFeed(a.addJourney))
 	m.HandleFunc("GET /api/favorites", a.auth.require(a.getFavorites))
 	m.HandleFunc("POST /api/favorites", a.withFeed(a.addFavorite))
 	m.HandleFunc("PUT /api/favorites/order", a.auth.require(a.orderFavorites))

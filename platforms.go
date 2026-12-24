@@ -36,29 +36,37 @@ type quayKey struct {
 	Time            int64 // scheduled arrival or departure
 }
 
+// quay is what the journey planner says about a train at a stop.
+type quay struct {
+	Actual string // platform, "" when it is the planned one
+	Load   int    // how full it leaves in 2nd class, 1 to 3, or 0 if unknown
+	Side   string // where the doors open, "left" or "right"
+}
+
 type ojpFetch struct {
 	last time.Time // when it was last started
 	done chan struct{}
 }
 
 type Platforms struct {
-	app     *App
-	mu      sync.RWMutex
-	quays   map[quayKey]string // the actual platform, "" when it is the planned one
-	refs    map[tripKey]runRef
-	fetches map[string]*ojpFetch
-	pause   time.Time // no calls before, after a failure
-	minute  int64
-	day     int64
-	inMin   int
-	inDay   int
+	app      *App
+	mu       sync.RWMutex
+	quays    map[quayKey]quay
+	services map[string][]string // of a run: restaurant, quiet zone and so on
+	refs     map[tripKey]runRef
+	fetches  map[string]*ojpFetch
+	pause    time.Time // no calls before, after a failure
+	minute   int64
+	day      int64
+	inMin    int
+	inDay    int
 }
 
 // runRef names a run in the journey planner.
 type runRef struct{ Journey, Date, Number string }
 
 func newPlatforms(a *App) *Platforms {
-	return &Platforms{app: a, quays: map[quayKey]string{}, refs: map[tripKey]runRef{}, fetches: map[string]*ojpFetch{}}
+	return &Platforms{app: a, quays: map[quayKey]quay{}, services: map[string][]string{}, refs: map[tripKey]runRef{}, fetches: map[string]*ojpFetch{}}
 }
 
 // journeyRef reads field 8 of TripDescriptor, where the Swiss feeds put the journey id.
@@ -184,23 +192,32 @@ func (p *Platforms) run(f *Feed, k tripKey, maxAge time.Duration) <-chan struct{
 	if p.app.cfg.OJPKey == "" || !ok {
 		return closedChan
 	}
-	return p.refresh(r.Journey+"|"+r.Date, maxAge, false, func(ctx context.Context) error {
-		body, err := p.post(ctx, fmt.Sprintf(`<OJPTripInfoRequest><siri:RequestTimestamp>%s</siri:RequestTimestamp><JourneyRef>%s</JourneyRef><OperatingDayRef>%s</OperatingDayRef><Params><IncludeCalls>true</IncludeCalls><UseRealtimeData>full</UseRealtimeData></Params></OJPTripInfoRequest>`,
+	id := r.Journey + "|" + r.Date
+	return p.refresh(id, maxAge, false, func(ctx context.Context) error {
+		body, err := p.post(ctx, fmt.Sprintf(`<OJPTripInfoRequest><siri:RequestTimestamp>%s</siri:RequestTimestamp><JourneyRef>%s</JourneyRef><OperatingDayRef>%s</OperatingDayRef><Params><IncludeCalls>true</IncludeCalls><IncludeService>true</IncludeService><UseRealtimeData>full</UseRealtimeData></Params></OJPTripInfoRequest>`,
 			ojpTime(time.Now()), escape(r.Journey), escape(r.Date)))
 		if err != nil {
 			return err
 		}
-		q, err := parseRun(body, r.Number, f)
+		q, services, err := parseRun(body, r.Number, f)
 		p.store(q)
+		if len(services) > 0 {
+			p.mu.Lock()
+			p.services[id] = services
+			p.mu.Unlock()
+		}
 		return err
 	})
 }
 
-func (p *Platforms) store(q map[quayKey]string) {
+func (p *Platforms) store(q map[quayKey]quay) {
 	now := time.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for k, v := range q {
+		if old := p.quays[k]; v.Side == "" { // only journeys have it
+			v.Side = old.Side
+		}
 		p.quays[k] = v
 	}
 	if len(p.quays) > 200000 { // far more than a day of normal use
@@ -214,6 +231,7 @@ func (p *Platforms) store(q map[quayKey]string) {
 	for k, x := range p.fetches {
 		if now.Sub(x.last) > time.Hour {
 			delete(p.fetches, k)
+			delete(p.services, k)
 		}
 	}
 }
@@ -233,15 +251,30 @@ func (p *Platforms) actual(station, number string, sched int64, platform string,
 	p.mu.RLock()
 	q, known := p.quays[quayKey{station, number, sched}]
 	p.mu.RUnlock()
-	if q == "" || number == "" {
+	if q.Actual == "" || number == "" {
 		return platform, changed, known && number != ""
 	}
-	return q, changed && q == platform || !samePlatform(platform, q), true
+	return q.Actual, changed && q.Actual == platform || !samePlatform(platform, q.Actual), true
+}
+
+func (p *Platforms) at(station, number string, sched int64) quay {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.quays[quayKey{station, number, sched}]
+}
+
+// onBoard lists the services of a run, as codes of the national timetable.
+func (p *Platforms) onBoard(k tripKey) []string {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	r := p.refs[k]
+	return p.services[r.Journey+"|"+r.Date]
 }
 
 func (p *Platforms) fix(d *Departure, station string) {
 	if d.Mode == "train" {
 		d.Platform, d.Changed, _ = p.actual(station, d.Number, d.Sched, d.Platform, d.Changed)
+		d.Load = p.at(station, d.Number, d.Sched).Load
 	}
 }
 
@@ -295,16 +328,58 @@ func (p *Platforms) post(ctx context.Context, request string) ([]byte, error) {
 }
 
 type ojpCall struct {
-	Stop   string `xml:"StopPointRef"`
-	Actual string `xml:"EstimatedQuay>Text"`
-	Arr    string `xml:"ServiceArrival>TimetabledTime"`
-	Dep    string `xml:"ServiceDeparture>TimetabledTime"`
+	Stop    string `xml:"StopPointRef"`
+	Name    string `xml:"StopPointName>Text"`
+	Planned string `xml:"PlannedQuay>Text"`
+	Actual  string `xml:"EstimatedQuay>Text"`
+	Arr     string `xml:"ServiceArrival>TimetabledTime"`
+	ArrEst  string `xml:"ServiceArrival>EstimatedTime"`
+	Dep     string `xml:"ServiceDeparture>TimetabledTime"`
+	DepEst  string `xml:"ServiceDeparture>EstimatedTime"`
+	Seats   []struct {
+		Class string `xml:"FareClass"`
+		Level string `xml:"OccupancyLevel"`
+	} `xml:"ExpectedDepartureOccupancy"`
+	Notes []ojpNote `xml:"Attribute"`
 }
 
-func (c *ojpCall) add(out map[quayKey]string, station, number string) {
+type ojpNote struct {
+	Text string `xml:"UserText>Text"`
+	Code string
+}
+
+func (c *ojpCall) load() int {
+	for _, s := range c.Seats {
+		if strings.TrimSpace(s.Class) == "secondClass" {
+			switch strings.TrimSpace(s.Level) {
+			case "empty", "manySeatsAvailable":
+				return 1
+			case "fewSeatsAvailable":
+				return 2
+			case "standingRoomOnly", "standingAvailable", "crushedStandingRoomOnly", "full", "notAcceptingPassengers":
+				return 3
+			}
+		}
+	}
+	return 0
+}
+
+func (c *ojpCall) side() string {
+	for _, n := range c.Notes {
+		switch n.Text {
+		case "Aussteigeseite: Links":
+			return "left"
+		case "Aussteigeseite: Rechts":
+			return "right"
+		}
+	}
+	return ""
+}
+
+func (c *ojpCall) add(out map[quayKey]quay, station, number string) {
 	for _, s := range []string{c.Arr, c.Dep} {
 		if t, err := time.Parse(time.RFC3339, s); err == nil && number != "" {
-			out[quayKey{station, number, t.Unix()}] = strings.TrimSpace(c.Actual)
+			out[quayKey{station, number, t.Unix()}] = quay{strings.TrimSpace(c.Actual), c.load(), c.side()}
 		}
 	}
 }
@@ -327,8 +402,8 @@ func elements(body []byte, fn func(d *xml.Decoder, e *xml.StartElement) error, n
 	}
 }
 
-func parseBoard(body []byte, station string) (map[quayKey]string, error) {
-	out := map[quayKey]string{}
+func parseBoard(body []byte, station string) (map[quayKey]quay, error) {
+	out := map[quayKey]quay{}
 	return out, elements(body, func(d *xml.Decoder, e *xml.StartElement) error {
 		var x struct {
 			Call   ojpCall `xml:"ThisCall>CallAtStop"`
@@ -340,16 +415,30 @@ func parseBoard(body []byte, station string) (map[quayKey]string, error) {
 	}, "StopEvent")
 }
 
-func parseRun(body []byte, number string, f *Feed) (map[quayKey]string, error) {
-	out := map[quayKey]string{}
-	return out, elements(body, func(d *xml.Decoder, e *xml.StartElement) error {
+func parseRun(body []byte, number string, f *Feed) (map[quayKey]quay, []string, error) {
+	out := map[quayKey]quay{}
+	var services []string
+	err := elements(body, func(d *xml.Decoder, e *xml.StartElement) error {
+		if e.Name.Local == "Service" {
+			var x struct {
+				Notes []ojpNote `xml:"Attribute"`
+			}
+			err := d.DecodeElement(&x, e)
+			for _, n := range x.Notes {
+				if c, ok := strings.CutPrefix(n.Code, "A_"); ok && !slices.Contains(services, strings.Trim(c, "_")) {
+					services = append(services, strings.Trim(c, "_"))
+				}
+			}
+			return err
+		}
 		var c ojpCall
 		err := d.DecodeElement(&c, e)
 		if s := stationOfStop(f, c.Stop); s != "" {
 			c.add(out, s, number)
 		}
 		return err
-	}, "CallAtStop", "PreviousCall", "OnwardCall")
+	}, "PreviousCall", "OnwardCall", "Service")
+	return out, services, err
 }
 
 // stationOfStop finds the station of a platform, which the timetable may not list:

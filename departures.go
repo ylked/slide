@@ -34,6 +34,7 @@ type Departure struct {
 	Status   string `json:"status"` // scheduled, live, canceled, skipped, added
 	Headway  int32  `json:"headway,omitempty"`
 	Alert    bool   `json:"alert,omitempty"` // this very run has a message
+	Load     int    `json:"load,omitempty"`  // how full 2nd class is, 1 to 3
 
 	Look    *Look    `json:"look"`
 	Vehicle *Vehicle `json:"vehicle,omitempty"`
@@ -372,6 +373,7 @@ type TripStop struct {
 	ArrDelay *int64 `json:"arrDelay"`
 	DepDelay *int64 `json:"depDelay"`
 	Skipped  bool   `json:"skipped,omitempty"`
+	Load     int    `json:"load,omitempty"`
 }
 
 type TripView struct {
@@ -385,6 +387,7 @@ type TripView struct {
 	Added    bool       `json:"added,omitempty"`
 	Headway  bool       `json:"headway,omitempty"`
 	Stops    []TripStop `json:"stops"`
+	Services []string   `json:"services,omitempty"`
 	Alerts   []Alert    `json:"alerts"`
 	Now      int64      `json:"now"`
 }
@@ -440,6 +443,7 @@ func (a *App) trip(ctx context.Context, f *Feed, k tripKey) (*TripView, error) {
 	v.Line, v.Mode, v.Number, v.To, v.Operator = r.Line, r.Mode, t.Number, t.Head, r.Agency
 	v.Look = r.Look
 	v.Canceled = l != nil && l.Canceled
+	v.Services = a.plat.onBoard(k)
 	base := dayBase(k.Day)
 	ptr := func(d int16) *int64 {
 		if d == noDelay {
@@ -464,6 +468,7 @@ func (a *App) trip(ctx context.Context, f *Feed, k tripKey) (*TripView, error) {
 				sched = ts.Arr
 			}
 			ts.Platform, ts.Changed, _ = a.plat.actual(st.ID, t.Number, sched, ts.Platform, ts.Changed)
+			ts.Load = a.plat.at(st.ID, t.Number, sched).Load
 		}
 		v.Stops = append(v.Stops, ts)
 	}

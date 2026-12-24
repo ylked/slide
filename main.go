@@ -23,6 +23,7 @@ type App struct {
 	feedMu sync.Mutex
 	rt     *Realtime
 	plat   *Platforms
+	asked  answers
 	alerts *Alerts
 	auth   *Auth
 	push   *Push
