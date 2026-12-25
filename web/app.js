@@ -588,7 +588,7 @@ const follow = {
 
 // --- journeys ---------------------------------------------------------------
 
-const WALK = '<circle cx="13" cy="4.300" r="1.600"/><path d="m9 21 2.500-6-2-2.500L11 8l3.500 3 3 1M14 21l-1-4-1.500-2M7 11.500 11 8"/>';
+const WALK = '<circle cx="13" cy="3.800" r="2.100" fill="currentColor" stroke="none"/><path d="M12.300 8.800 10.800 14.500l3.400 2.800 1.300 4.700M10.500 15.500 7.500 22M7.300 13l1.400-3.200 3.600-1.200 2.500 3 3.200 1.200"/>';
 const SPOT = '<path d="M12 21s6.500-6 6.500-11a6.500 6.500 0 0 0-13 0c0 5 6.500 11 6.500 11z"/><circle cx="12" cy="10" r="2.300"/>';
 const ARROW = '<path d="M20 4 4 10.600l7 2.400 2.400 7z"/>';
 /** How full a train is, as on Swiss timetables: one to three people. */
@@ -1460,13 +1460,13 @@ const journey = {
     if (j.over) return text(j.arr ? `${t('ended')} · ${clock(j.arr)}` : t('ended'));
     const f = j.rides[j.now], d = f.next, a = f.arrive, on = this.left(f);
     const walk = !on && !j.now && j.walkIn >= 60 && d.est - j.walkIn > now() - 60;
-    const what = on ? this.open(j) ? t('toLast') : t('getOff', { s: a.name }) : t(walk ? 'walkTo' : 'boardIn', { s: f.name });
+    const say = (key, s) => el('span', 'to', el('span', 'quiet', t(key, { s: '' }).trim()), el('strong', 'what', s));
+    const what = on ? this.open(j) ? el('strong', 'what', t('toLast')) : say('getOff', a.name) : say(walk ? 'walkTo' : 'boardIn', f.name);
     const p = on ? { ...a, status: a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live' } : { ...d, est: walk ? d.est - j.walkIn : d.est };
     const day = dayName(p.sched, now());
-    const line = badge(f.line, f.mode, d.look); // next to its own time while the countdown is about the walk
-    return el('span', 'step', walk ? el('span', 'on-foot', icon(WALK)) : line, el('span', 'to', el('strong', 'what', what),
-      el('span', 'sub', walk ? line : null, day !== t('today') ? el('span', '', day) : null, el('time', 'planned', clock(p.sched)), delayTag(p), p.platform ? platform(p, f.mode, on ? f.alight : f.station, on ? a.name : f.name) : null, on ? null : load(d.load))),
-    until(on ? 'arrive' : walk ? 'walk' : f.mode, countdown(p, p.est - now() < 5400 ? 'live' : 'clock')), ...(on ? follow.aboard(f) : []));
+    return el('span', 'step', what, until(on ? 'arrive' : walk ? 'walk' : f.mode, countdown(p, p.est - now() < 5400 ? 'live' : 'clock')),
+      el('span', 'sub', badge(f.line, f.mode, d.look), day !== t('today') ? el('span', '', day) : null, el('time', 'planned', clock(p.sched)), delayTag(p), p.platform ? platform(p, f.mode, on ? f.alight : f.station, on ? a.name : f.name) : null, on ? null : load(d.load)),
+      ...(on ? follow.aboard(f) : []));
   },
   repeats(j) {
     const f = j.solo, days = dayNames().filter((_, i) => f?.weekdays & (1 << i));

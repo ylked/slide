@@ -402,6 +402,7 @@ fieldset { border: 0; padding: 0; min-width: 0; }
 .jhead .big { color: var(--ink); font-size: 1.7rem; }
 .until { display: grid; justify-items: end; gap: .15rem; }
 .until > small { font-size: .8rem; font-weight: 500; }
+.until .big:not(:has(svg)) { padding-right: 0; }
 .jhead .sub { margin: 0; grid-column: 1 / -1; }
 .at { white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
 .at strong { font-size: .82em; margin-left: .2rem; }
@@ -573,11 +574,12 @@ dialog .push-card { padding: .4rem 0 .8rem; }
 .brief .trip-head > .dest { font-size: .93rem; color: var(--quiet); font-weight: 600; }
 .brief { box-shadow: 0 0 0 2px var(--accent), 0 10px 30px -12px #0a0f3040; }
 .trip-card .change { border: 0; }
-.step { grid-column: 1 / -1; display: grid; grid-template-columns: 3.5rem 1fr auto; align-items: center; gap: .5rem .8rem; }
+.step { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; align-items: end; gap: .5rem .8rem; }
+.step .sub { grid-column: 1 / -1; margin: 0; }
+.step .to > .quiet { display: block; font-size: .93rem; }
 .step .what { display: block; font-size: 1.06rem; line-height: 1.2; letter-spacing: -.012em; overflow-wrap: anywhere; }
-.step .badge { min-width: 2.6rem; } .step .logo { width: 56px; height: 19px; }
+.step .logo { width: 56px; height: 19px; }
 .ahead { grid-column: 1 / -1; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; font-size: .95rem; font-variant-numeric: tabular-nums; }
-.on-foot { display: grid; font-size: 1.7rem; color: var(--accent); }
 .step .progress { grid-column: 1 / -1; margin: 0; }
 #j-now { padding: .95rem 1rem; margin-bottom: .8rem; }
 .step > .what { grid-column: 1 / -1; }
