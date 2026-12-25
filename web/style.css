@@ -586,7 +586,8 @@ dialog .push-card { padding: .4rem 0 .8rem; }
 .with .alone { grid-row: span 2; }
 .with .main { font-weight: 600; overflow-wrap: anywhere; }
 .with time { font-weight: 700; text-align: end; }
-.with .sub { margin: 0; min-height: 1.4rem; } .with .how { font-size: .9rem; text-align: end; color: var(--quiet); }
+.with .sub { margin: 0; min-height: 1.4rem; } .step .how { font-size: .9rem; text-align: end; color: var(--quiet); }
+.todo .sub { margin: .2rem 0 0; } .due { text-align: end; } .due time { font-weight: 700; margin-right: .4rem; }
 .with .progress { grid-column: 1 / -1; margin: .5rem 0 0; }
 .step .what { display: block; font-size: 1.06rem; line-height: 1.2; letter-spacing: -.012em; overflow-wrap: anywhere; }
 #j-remind span { white-space: nowrap; }

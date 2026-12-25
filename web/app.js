@@ -509,7 +509,7 @@ const follow = {
     const d = f.next, a = f.arrive, ahead = (f.stops ?? []).filter(s => s.est > now()), last = ahead.length <= 1;
     const bar = el('span', 'progress', el('i'));
     bar.firstChild.style.width = Math.round(Math.min(1, Math.max(0, (now() - d.est) / Math.max(1, a.est - d.est))) * 100) + '%';
-    return { bar, main: last ? t(a.terminus ? 'lastStop' : 'offNext') : t('towards', { s: nearName(ahead[0].name, a.name) }), more: last ? a.side && t('side_' + a.side) : t('stopsLeft', { n: ahead.length }) };
+    return { bar, at: last ? null : ahead[0].est, main: last ? t(a.terminus ? 'lastStop' : 'offNext') : t('towards', { s: nearName(ahead[0].name, a.name) }), more: last ? a.side && t('side_' + a.side) : t('stopsLeft', { n: ahead.length }) };
   },
   /** Another run of the same line, or of one that goes to the same place. */
   async switchTo(f, o) {
@@ -1466,14 +1466,19 @@ const journey = {
       f.to !== j.to.name ? el('span', 'sub', '→ ' + f.to) : null,
       el('span', 'sub', day !== t('today') ? el('span', '', day) : null, when(p), late(p.delay) === 0 && !off ? el('span', 'good', t('onTime')) : null, plat, full)), off ? '' : big);
     big.querySelector('svg')?.remove(); // said in words below
-    const more = [ride.more ? el('span', '', ride.more) : null, plat, full].filter(Boolean);
-    // Above: what to do, and in how long. Below: with what, and when it runs.
+    const how = el('span', 'how', day !== t('today') ? day + ' ' : null, doing(p));
+    const time = el('time', off ? 'struck' : '', clock(p.sched));
+    // Above: what to do, and in how long. Below: with what. Once on board, the platform and the time belong
+    // to the stop to get off at, and below is the next stop with its own time.
+    const told = on && big.classList.contains('clock') && !off && !late(p.delay);
+    const more = (on ? [ride.more ? el('span', '', ride.more) : null] : [plat, full]).filter(Boolean);
     return el('span', 'step', el('span', 'todo',
       el('small', '', on ? t(this.open(j) ? 'toLast' : 'getOff') : t('walkFor', { n: mins(j.walkIn) })), el('small', '', off ? '\u00a0' : caption(on ? 'arrive' : 'walk', big)),
-      el('strong', 'what', on ? a.name : f.name), off ? el('span') : big),
-      el('span', 'with', el('span', 'line', badge(f.line, f.mode, d.look)), el('span', more.length ? 'main' : 'main alone', ride.main), el('time', off ? 'struck' : '', clock(p.sched)),
-        more.length ? el('span', 'sub', ...more) : null,
-        el('span', 'how', day !== t('today') ? day + ' ' : null, doing(p)), ride.bar));
+      el('strong', 'what', on ? a.name : f.name), off ? el('span') : big,
+      ...(on ? [el('span', 'sub', plat), el('span', 'due', told ? null : time, how)] : [])),
+      el('span', 'with', el('span', 'line', badge(f.line, f.mode, d.look)), el('span', more.length ? 'main' : 'main alone', ride.main),
+        on ? el('time', more.length ? '' : 'alone', ride.at ? clock(ride.at) : '') : time,
+        more.length ? el('span', 'sub', ...more) : null, on ? null : how, ride.bar));
   },
   repeats(j) {
     const f = j.solo, days = dayNames().filter((_, i) => f?.weekdays & (1 << i));
