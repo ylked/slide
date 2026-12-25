@@ -332,7 +332,8 @@ func (t *followTrip) url(v *followed) string {
 	return fmt.Sprintf("/#/t/%s?s=%d", tripRef(v.key), v.stop)
 }
 
-func followNote(t *followTrip, v *followed, ev event, now int64) func(string) Note {
+// followNote words an event. walk is how many seconds it takes to get to the stop on foot.
+func followNote(t *followTrip, v *followed, ev event, now, walk int64) func(string) Note {
 	return func(lang string) Note {
 		tr := func(en, fr string) string {
 			if lang == "fr" {
@@ -354,6 +355,10 @@ func followNote(t *followTrip, v *followed, ev event, now int64) func(string) No
 		mins := max(0, (v.est-now)/60)
 		switch ev {
 		case evReminder:
+			if walk >= 60 {
+				n.Body = fmt.Sprintf(tr("Walk in %d min (%d min on foot). Leaves at %s. %s", "Marcher dans %d min (%d min à pied). Départ à %s. %s"), max(0, (v.est-walk-now)/60), walk/60, when, place)
+				break
+			}
 			n.Body = fmt.Sprintf(tr("Leaves in %d min, at %s. %s", "Départ dans %d min, à %s. %s"), mins, when, place)
 		case evDelay:
 			n.Body = fmt.Sprintf(tr("Now expected at %s. %s", "Départ désormais prévu à %s. %s"), when, place)
@@ -447,7 +452,13 @@ func (a *App) checkTrip(ctx context.Context, f *Feed, t *followTrip, now time.Ti
 			}
 		}
 		if ev != evNone {
-			a.push.deliver(t.User, 10*time.Minute, followNote(t, v, ev, n))
+			var walk int64
+			if ev == evReminder && t.Chain != "" { // only the first ride of a journey has one
+				if err := a.db.QueryRow(ctx, `SELECT walk_in FROM journeys WHERE chain=$1`, t.Chain).Scan(&walk); err != nil {
+					log.Printf("reminder: %v", err)
+				}
+			}
+			a.push.deliver(t.User, 10*time.Minute, followNote(t, v, ev, n, walk))
 		}
 		for _, x := range texts {
 			a.push.deliver(t.User, time.Hour, func(lang string) Note {

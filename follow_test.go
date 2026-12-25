@@ -52,6 +52,16 @@ func TestFollowEvents(t *testing.T) {
 	step("next week reminds again", next, dep-600, evReminder)
 }
 
+func TestReminderNote(t *testing.T) {
+	f := &followTrip{Line: "21", Mode: "bus", Head: "Blécherette", Name: "Ours"}
+	v := &followed{sched: 10_000, est: 10_000}
+	for walk, want := range map[int64]string{0: "Leaves in 15 min", 420: "Walk in 8 min (7 min on foot). Leaves at "} {
+		if got := followNote(f, v, evReminder, 9_100, walk)("en").Body; !strings.HasPrefix(got, want) {
+			t.Errorf("walk of %d s: %q", walk, got)
+		}
+	}
+}
+
 func TestFollowWeekdays(t *testing.T) {
 	wed := dayOf(at("2026-12-23 12:00"))
 	f := &followTrip{Weekdays: 1 << 2, Dep: 8 * 3600}

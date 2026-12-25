@@ -156,6 +156,12 @@ function departureRow(d, mode, here, station) {
   return a;
 }
 
+/** A countdown under what it counts to: "walk", "arrive", or the vehicle that leaves. */
+function until(what, big) {
+  if (big.classList.contains('struck')) return big;
+  return el('span', 'until', el('small', 'quiet', t(big.classList.contains('clock') ? 'atTime' : 'inTime', { x: t('m_' + what).toLowerCase() })), big);
+}
+
 function countdown(d, mode) {
   const off = d.status === 'canceled' || d.status === 'skipped';
   const wait = Math.floor((d.est - now()) / 60);
@@ -790,7 +796,7 @@ const plan = {
     const start = first && first === x.legs[0] ? this.when(first.from, 'main') : el('span', 'at main', el('time', '', clock(x.dep)));
     const end = first && last === x.legs.at(-1) ? this.when(last.to, 'main') : el('span', 'at main', el('time', '', clock(x.arr)));
     const head = el('button', 'jhead', el('span', 'span', start, el('i'), end),
-      !this.at && wait >= 0 && wait < 60 && !x.canceled ? el('span', 'go-in', el('small', 'quiet', t('goIn')), el('span', 'big', wait < 1 ? '<1' : String(wait), el('small', '', t('min')))) : el('span', ''),
+      !this.at && wait >= 0 && wait < 60 && !x.canceled ? until(first && first === x.legs[0] ? first.mode : 'walk', el('span', 'big', wait < 1 ? '<1' : String(wait), el('small', '', t('min')))) : el('span', ''),
       strip,
       first && first !== x.legs[0] ? el('span', 'sub', el('span', '', t('startAt', { t: clock(first.from.sched), s: first.from.name })), late(first.from.delay) ? delayTag({ ...first.from, status: 'live' }) : null, this.plat(first.from, first.mode)) : null,
       el('span', 'sub', el('span', '', spell(x.arr - x.dep)), el('span', '', !first ? t('noRide') : ch.length === 0 ? t('direct') : ch.length === 1 ? t('change1') : t('changeN', { n: ch.length })),
@@ -1454,12 +1460,13 @@ const journey = {
     if (j.over) return text(j.arr ? `${t('ended')} · ${clock(j.arr)}` : t('ended'));
     const f = j.rides[j.now], d = f.next, a = f.arrive, on = this.left(f);
     const walk = !on && !j.now && j.walkIn >= 60 && d.est - j.walkIn > now() - 60;
-    const what = on ? this.open(j) ? t('toLast') : t('getOff', { s: a.name }) : t(walk ? 'leaveFor' : 'boardIn', { s: f.name });
+    const what = on ? this.open(j) ? t('toLast') : t('getOff', { s: a.name }) : t(walk ? 'walkTo' : 'boardIn', { s: f.name });
     const p = on ? { ...a, status: a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live' } : { ...d, est: walk ? d.est - j.walkIn : d.est };
     const day = dayName(p.sched, now());
-    return el('span', 'step', badge(f.line, f.mode, d.look), el('span', 'to', el('strong', 'what', what),
-      el('span', 'sub', day !== t('today') ? el('span', '', day) : null, el('time', 'planned', clock(p.sched)), delayTag(p), p.platform ? platform(p, f.mode, on ? f.alight : f.station, on ? a.name : f.name) : null, on ? null : load(d.load))),
-    countdown(p, p.est - now() < 5400 ? 'live' : 'clock'), ...(on ? follow.aboard(f) : []));
+    const line = badge(f.line, f.mode, d.look); // next to its own time while the countdown is about the walk
+    return el('span', 'step', walk ? el('span', 'on-foot', icon(WALK)) : line, el('span', 'to', el('strong', 'what', what),
+      el('span', 'sub', walk ? line : null, day !== t('today') ? el('span', '', day) : null, el('time', 'planned', clock(p.sched)), delayTag(p), p.platform ? platform(p, f.mode, on ? f.alight : f.station, on ? a.name : f.name) : null, on ? null : load(d.load))),
+    until(on ? 'arrive' : walk ? 'walk' : f.mode, countdown(p, p.est - now() < 5400 ? 'live' : 'clock')), ...(on ? follow.aboard(f) : []));
   },
   repeats(j) {
     const f = j.solo, days = dayNames().filter((_, i) => f?.weekdays & (1 << i));
@@ -1508,7 +1515,7 @@ const journey = {
     $('j-remind').hidden = !f || this.left(f) || this.over(f);
     if (f && document.activeElement !== $('j-lead')) {
       const lead = f.lead ? Math.max(5, f.lead - mins(j.walkIn)) : 0;
-      $('j-lead').replaceChildren(...[...new Set([0, 5, 10, 15, 20, 30, 45, lead])].sort((a, b) => a - b).map(n => new Option(n ? t('beforeLeaving', { n }) : t('never'), n)));
+      $('j-lead').replaceChildren(...[...new Set([0, 5, 10, 15, 20, 30, 45, lead])].sort((a, b) => a - b).map(n => new Option(n ? t(j.walkIn >= 60 ? 'beforeWalk' : 'beforeLeaving', { n }) : t('never'), n)));
       $('j-lead').value = lead;
     }
   },
