@@ -124,9 +124,7 @@ function when(p, cls = '') {
   return el('span', 'at ' + cls, el('time', off ? 'struck' : m === 0 ? 'good' : '', clock(p.sched)),
     off ? el('strong', 'bad', t(p.status)) : m ? el('strong', m > 0 ? 'bad' : 'good', minutes(m) + '′') : m === 0 ? el('span', 'sr', t('onTime')) : null);
 }
-/** Minutes on foot. */
-const onFoot = n => el('span', 'foot-leg', icon(WALK), el('span', 'sr', t('m_walk')), `${n} min`);
-const footTo = s => onFoot(Math.max(1, Math.round(s.dist * 1.3 / 80)));
+const footTo = s => t('walk', { n: Math.max(1, Math.round(s.dist * 1.3 / 80)) });
 
 /** The platform, which opens the map there if the station is known. */
 function platform(p, mode, station, name) {
@@ -146,7 +144,7 @@ function departureRow(d, mode, here, station) {
   a.href = `#/t/${d.trip}?s=${d.stop}`;
   const sub = el('span', 'sub');
   if (d.headway) sub.append(t('every', { n: Math.round(d.headway / 60) }));
-  else sub.append(when(d));
+  else sub.append(when(d), late(d.delay) === 0 && !off ? el('span', 'good', t('onTime')) : '');
   if (d.platform) sub.append(platform(d, d.mode, station, here || d.to));
   if (mode === 'live' && vehicleText(d.vehicle)) sub.append(el('span', '', vehicleText(d.vehicle)));
   if (d.status === 'added') sub.append(el('span', 'plat', t('added')));
@@ -157,10 +155,14 @@ function departureRow(d, mode, here, station) {
   return a;
 }
 
-/** A countdown under a sign of what it counts to: "walk", "arrive", or the vehicle that leaves. */
-function until(what, big) {
-  if (big.classList.contains('struck')) return null; // told next to its line
-  return el('span', 'until', el('small', 'quiet', what === 'walk' ? icon(WALK) : what === 'arrive' ? icon(PATHS.exit) : picto(what), el('span', 'sr', t('m_' + what) + ' '), t(big.classList.contains('clock') ? 'atTime' : 'inTime')), big);
+/** What a countdown counts to: "walk", "arrive", or the vehicle that leaves. */
+const caption = (what, big) => t(big.classList.contains('clock') ? 'atTime' : 'inTime', { x: t('m_' + what) });
+
+/** How a ride is doing, in words. */
+function doing(p) {
+  if (p.status === 'canceled' || p.status === 'skipped') return el('strong', 'bad', t(p.status));
+  const m = late(p.delay);
+  return m == null ? el('span', 'quiet', t('scheduled')) : m === 0 ? el('span', 'good', t('onTime')) : el('strong', m > 0 ? 'bad' : 'good', `${minutes(m)} min`);
 }
 
 function countdown(d, mode) {
@@ -306,8 +308,6 @@ const PATHS = {
   warn: '<path d="M12 4 2.800 19.500h18.400zM12 10v4.500m0 2.300v.200"/>',
   stay: '<path d="M5 12h13m0 0-5-5m5 5-5 5"/>',
   change: '<path d="M4 8h15m0 0-3.500-3.500M19 8l-3.500 3.500M20 16H5m0 0 3.500-3.500M5 16l3.500 3.500"/>',
-  exit: '<path d="M12.500 4H5v16h7.500M10 12h11m0 0-4-4m4 4-4 4"/>',
-  flag: '<path d="M5.500 21V4.500c4.500-2.500 8.500 2.500 13 0v9.500c-4.500 2.500-8.500-2.500-13 0"/>',
 };
 
 // --- home -------------------------------------------------------------------
@@ -504,16 +504,12 @@ const follow = {
     $('no-trips').hidden = !this.loaded || this.trips.length > 0;
     $('no-lines').hidden = !this.loaded || this.lines.length > 0;
   },
-  /** On board, only what lies ahead matters. */
+  /** On board, what lies ahead: two lines of text and how far it is. */
   aboard(f) {
-    const d = f.next, a = f.arrive;
-    const ahead = (f.stops ?? []).filter(s => s.est > now());
-    const last = ahead.length <= 1;
-    const info = last ? el('span', 'ahead', el('strong', a.terminus ? '' : 'good', t(a.terminus ? 'lastStop' : 'offNext')), a.side ? el('span', '', t('side_' + a.side)) : null)
-      : el('span', 'ahead quiet', t('stopsLeft', { n: ahead.length }));
+    const d = f.next, a = f.arrive, ahead = (f.stops ?? []).filter(s => s.est > now()), last = ahead.length <= 1;
     const bar = el('span', 'progress', el('i'));
     bar.firstChild.style.width = Math.round(Math.min(1, Math.max(0, (now() - d.est) / Math.max(1, a.est - d.est))) * 100) + '%';
-    return [info, bar];
+    return { bar, main: last ? t(a.terminus ? 'lastStop' : 'offNext') : t('towards', { s: nearName(ahead[0].name, a.name) }), more: last ? a.side && t('side_' + a.side) : t('stopsLeft', { n: ahead.length }) };
   },
   /** Another run of the same line, or of one that goes to the same place. */
   async switchTo(f, o) {
@@ -620,7 +616,7 @@ const maps = {
   /** A line of text that opens a map, if there is something to show. */
   line(cls, view, ...kids) {
     if (!view?.from || !view.to || demo) return el('p', cls, ...kids);
-    const b = el('button', cls + ' tomap', ...kids, el('span', 'map-chip', icon(PATHS.map), el('span', 'sr', t('map'))));
+    const b = el('button', cls + ' tomap', ...kids, el('span', 'map-chip', t('map')));
     b.dataset.map = JSON.stringify(view);
     return b;
   },
@@ -795,8 +791,10 @@ const plan = {
     // From door to door. When and where the first vehicle leaves is told below.
     const start = first && first === x.legs[0] ? when(first.from, 'main') : el('span', 'at main', el('time', '', clock(x.dep)));
     const end = first && last === x.legs.at(-1) ? when(last.to, 'main') : el('span', 'at main', el('time', '', clock(x.arr)));
-    const head = el('button', 'jhead', el('span', 'span', start, el('i'), end, el('span', 'quiet', spell(x.arr - x.dep))),
-      !this.at && wait >= 0 && wait < 60 && !x.canceled ? until(first && first === x.legs[0] ? first.mode : 'walk', el('span', 'big', wait < 1 ? '<1' : String(wait), el('small', '', t('min')))) : el('span', ''),
+    const count = !this.at && wait >= 0 && wait < 60 && !x.canceled ? el('span', 'big', wait < 1 ? '<1' : String(wait), el('small', '', t('min'))) : null;
+    const head = el('button', 'jhead', el('span', 'span', start, el('i'), end),
+      count ? el('small', 'quiet', caption(first && first === x.legs[0] ? first.mode : 'walk', count)) : el('span', ''),
+      el('span', 'long', [spell(x.arr - x.dep), !first ? '' : ch.length === 0 ? t('direct') : ch.length === 1 ? t('change1') : t('changeN', { n: ch.length })].filter(Boolean).join(' · ')), count ?? el('span', ''),
       strip,
       first ? el('span', 'sub', first === x.legs[0] ? null : when(first.from), el('span', '', first.from.name), this.plat(first.from, first.mode), load(Math.max(0, ...rides.map(l => l.load ?? 0)))) : null,
       x.canceled ? el('strong', 'bad sub', t('canceled')) : missed || tight ? el('strong', 'bad sub', t(missed ? 'missedChange' : 'broken')) : null);
@@ -817,7 +815,7 @@ const plan = {
         if (c) {
           const prev = x.legs.slice(0, i).findLast(o => o.kind === 'ride');
           // How long there is. How long it takes only matters if that is short.
-          const text = c.stay ? t('stay') : c.state === 'missed' ? t('missedChange') : `${mins(c.left)} min` + (c.state ? ` · ${t('needs', { n: Math.ceil(c.walk / 60) })}` : '');
+          const text = c.stay ? t('stay') : c.state === 'missed' ? t('missedChange') : t('changeTime', { n: mins(c.left) }) + (c.state ? ` · ${t('needs', { n: Math.ceil(c.walk / 60) })}` : '');
           box.append(step(c.state ? ' bad' : '', c.stay ? null : maps.change(prev, l), '', c.stay ? PATHS.stay : PATHS.change, c.stay ? null : el('span', 'sr', t('changeAt', { s: l.from.name })), text), change?.(c) ?? '');
         }
         const ride = el(l.trip ? 'a' : 'div', 'leg-ride', badge(l.line, l.mode, l.look), el('span', 'to', el('span', '', '→ ' + l.head),
@@ -827,7 +825,7 @@ const plan = {
       } else if ((i === 0 || i === x.legs.length - 1) && l.secs >= 60) {
         const last = i > 0, name = last && !l.to.station ? this.title(to) : l.to.name;
         const near = x.legs[last ? i - 1 : i + 1], stop = last ? near.to : near.from;
-        box.append(step('', { from: last ? maps.ref(stop) : ends?.from, to: last ? ends?.to : maps.ref(stop), fromText: last ? maps.label(stop, near.mode) : t('from'), toText: last ? name : maps.label(stop, near.mode), title: t('walkTo', { s: name }) }, last ? '' : clock(x.dep), WALK, el('span', 'sr', t('walkTo', { s: name })), `${mins(l.secs)} min`));
+        box.append(step('', { from: last ? maps.ref(stop) : ends?.from, to: last ? ends?.to : maps.ref(stop), fromText: last ? maps.label(stop, near.mode) : t('from'), toText: last ? name : maps.label(stop, near.mode), title: t('walkTo', { s: name }) }, last ? '' : clock(x.dep), WALK, t('walk', { n: mins(l.secs) })));
         if (last) box.append(el('div', 'leg-stop end', el('span', 'at', el('time', '', clock(x.arr))), el('span', 'dest', name)));
       }
     });
@@ -998,9 +996,8 @@ const station = {
     const meters = p ? Math.hypot((info.lon - p.longitude) * Math.cos(info.lat * rad), info.lat - p.latitude) * rad * 6371000 : Infinity;
     this.walk = meters < 3000 ? Math.max(1, Math.round(meters * 1.3 / 80)) : 0;
     $('walk').hidden = !!demo && !this.walk;
-    $('walk').lastElementChild.textContent = this.walk ? `${this.walk} min` : t('map');
+    $('walk').lastElementChild.textContent = this.walk ? t('walk', { n: this.walk }) : t('map');
     $('walk').firstElementChild.replaceWith(icon(this.walk ? WALK : PATHS.map));
-    $('walk').setAttribute('aria-label', this.walk ? t('walk', { n: this.walk }) : t('map'));
     $('walk').href = `https://maps.apple.com/?daddr=${info.lat},${info.lon}&dirflg=w`;
   },
   followedLine() { return follow.lines.find(l => l.station === this.id && l.line === this.line); },
@@ -1110,7 +1107,7 @@ const station = {
       if (go) told = true;
       rows.push([d.id, () => {
         const row = departureRow(d, mode, $('s-name').textContent, this.id);
-        if (go) row.querySelector('.sub').append(el('strong', 'go', icon(WALK), el('span', 'sr', t('m_walk')), spare ? `${t('inTime')} ${spare} min` : t('now')));
+        if (go) row.querySelector('.sub').append(el('strong', 'go', spare ? t('leaveIn', { n: spare }) : t('leaveNow')));
         return el('li', '', row);
       }]);
     };
@@ -1460,12 +1457,17 @@ const journey = {
     if (j.over) return text(j.arr ? `${t('ended')} · ${clock(j.arr)}` : t('ended'));
     const f = j.rides[j.now], d = f.next, a = f.arrive, on = this.left(f);
     const walk = !on && !j.now && j.walkIn >= 60 && d.est - j.walkIn > now() - 60;
-    const name = on ? this.open(j) ? t('toLast') : a.name : f.name, known = name === j.to.name; // told above already
     const p = on ? { ...a, status: a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live' } : { ...d, est: walk ? d.est - j.walkIn : d.est };
-    const day = dayName(p.sched, now());
-    const count = until(on ? 'arrive' : walk ? 'walk' : f.mode, countdown(p, p.est - now() < 5400 ? 'live' : 'clock'));
-    const sub = el('span', 'sub', badge(f.line, f.mode, d.look), day !== t('today') ? el('span', '', day) : null, when(p), p.platform ? platform(p, f.mode, on ? f.alight : f.station, name) : null);
-    return el('span', 'step', ...(known ? [sub, count] : [el('strong', 'what', name), sub, count]), ...(on ? follow.aboard(f) : []));
+    const day = dayName(p.sched, now()), off = p.status === 'canceled' || p.status === 'skipped';
+    const big = countdown(p, p.est - now() < 5400 ? 'live' : 'clock'), ride = on ? follow.aboard(f) : { main: '→ ' + f.to };
+    big.querySelector('svg')?.remove(); // said in words below
+    // Above: what to do, and in how long. Below: with what, and when it runs.
+    return el('span', 'step', el('span', 'todo',
+      el('small', '', on ? t(this.open(j) ? 'toLast' : 'getOff') : walk ? t('walkFor', { n: mins(j.walkIn) }) : t('boardIn')), el('small', '', off ? '\u00a0' : caption(on ? 'arrive' : walk ? 'walk' : f.mode, big)),
+      el('strong', 'what', on ? a.name : f.name), off ? el('span') : big),
+      el('span', 'with', el('span', 'line', badge(f.line, f.mode, d.look)), el('span', 'main', ride.main), el('time', off ? 'struck' : '', clock(p.sched)),
+        el('span', 'sub', ride.more ? el('span', '', ride.more) : null, p.platform ? platform(p, f.mode, on ? f.alight : f.station, on ? a.name : f.name) : null, on ? null : load(d.load)),
+        el('span', 'how', day !== t('today') ? day + ' ' : null, doing(p)), ride.bar));
   },
   repeats(j) {
     const f = j.solo, days = dayNames().filter((_, i) => f?.weekdays & (1 << i));
@@ -1477,7 +1479,7 @@ const journey = {
     const link = (cls, ...kids) => { const a = el('a', cls, ...kids); a.href = href; return a; };
     const bad = j.over ? null : this.trouble(j);
     if (bad) li.append(link('change risk', icon(PATHS.warn), el('span', '', bad), el('strong', '', t('adapt'))));
-    li.append(link('trip-head', el('span', 'dest', j.to.name), j.arr && !j.stuck && !j.over && !(j.rides[j.now] === j.rides.at(-1) && this.left(j.rides[j.now]) && j.walkOut < 60) ? el('span', 'arr', icon(PATHS.flag), el('span', 'sr', t('m_arrive')), clock(j.arr)) : null,
+    li.append(link('trip-head', el('span', 'dest', j.to.name), j.arr && !j.stuck && !j.over && !(j.rides[j.now] === j.rides.at(-1) && this.left(j.rides[j.now]) && j.walkOut < 60) ? el('span', 'arr', t('arriveAt', { t: clock(j.arr) })) : null,
       !brief && j.rides.length > 1 ? this.strip(j) : null, this.now(j), !brief && this.repeats(j) ? el('span', 'quiet days-text', this.repeats(j)) : null));
     return li;
   },
