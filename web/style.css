@@ -577,11 +577,13 @@ dialog .push-card { padding: .4rem 0 .8rem; }
 /* Two columns: what on the left edge, when on the right one, each pair on one line. */
 .step { grid-column: 1 / -1; display: block; }
 .trip-card .step { margin-top: .3rem; align-self: stretch; }
+.step.board { display: grid; grid-template-columns: 3.5rem 1fr auto; align-items: center; gap: .8rem; }
 .todo { display: grid; grid-template-columns: 1fr auto; align-items: baseline; align-items: last baseline; gap: .1rem 1rem; font-variant-numeric: tabular-nums; }
 .todo > small { font-size: .9rem; color: var(--quiet); } .todo > small:nth-of-type(2) { text-align: end; }
 .todo > .big { padding: 0; color: var(--ink); }
 .with { display: grid; grid-template-columns: 3.5rem 1fr auto; align-items: center; gap: .15rem .8rem; margin-top: .6rem; padding-top: .7rem; border-top: 1px solid var(--rule); }
-.with .line { grid-row: span 2; display: flex; } .with .logo { width: 56px; height: 19px; }
+.with .line { grid-row: span 2; display: flex; } .step .logo { width: 56px; height: 19px; }
+.with .alone { grid-row: span 2; }
 .with .main { font-weight: 600; overflow-wrap: anywhere; }
 .with time { font-weight: 700; text-align: end; }
 .with .sub { margin: 0; min-height: 1.4rem; } .with .how { font-size: .9rem; text-align: end; color: var(--quiet); }

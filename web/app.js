@@ -1460,13 +1460,19 @@ const journey = {
     const p = on ? { ...a, status: a.skipped ? 'skipped' : a.delay == null ? 'scheduled' : 'live' } : { ...d, est: walk ? d.est - j.walkIn : d.est };
     const day = dayName(p.sched, now()), off = p.status === 'canceled' || p.status === 'skipped';
     const big = countdown(p, p.est - now() < 5400 ? 'live' : 'clock'), ride = on ? follow.aboard(f) : { main: '→ ' + f.to };
+    const plat = p.platform ? platform(p, f.mode, on ? f.alight : f.station, on ? a.name : f.name) : null, full = on ? null : load(d.load);
+    // Waiting for it is like any other departure.
+    if (!on && !walk) return el('span', 'step board', badge(f.line, f.mode, d.look), el('span', 'to', el('strong', 'what', f.name),
+      f.to !== j.to.name ? el('span', 'sub', '→ ' + f.to) : null,
+      el('span', 'sub', day !== t('today') ? el('span', '', day) : null, when(p), late(p.delay) === 0 && !off ? el('span', 'good', t('onTime')) : null, plat, full)), off ? '' : big);
     big.querySelector('svg')?.remove(); // said in words below
+    const more = [ride.more ? el('span', '', ride.more) : null, plat, full].filter(Boolean);
     // Above: what to do, and in how long. Below: with what, and when it runs.
     return el('span', 'step', el('span', 'todo',
-      el('small', '', on ? t(this.open(j) ? 'toLast' : 'getOff') : walk ? t('walkFor', { n: mins(j.walkIn) }) : t('boardIn')), el('small', '', off ? '\u00a0' : caption(on ? 'arrive' : walk ? 'walk' : f.mode, big)),
+      el('small', '', on ? t(this.open(j) ? 'toLast' : 'getOff') : t('walkFor', { n: mins(j.walkIn) })), el('small', '', off ? '\u00a0' : caption(on ? 'arrive' : 'walk', big)),
       el('strong', 'what', on ? a.name : f.name), off ? el('span') : big),
-      el('span', 'with', el('span', 'line', badge(f.line, f.mode, d.look)), el('span', 'main', ride.main), el('time', off ? 'struck' : '', clock(p.sched)),
-        el('span', 'sub', ride.more ? el('span', '', ride.more) : null, p.platform ? platform(p, f.mode, on ? f.alight : f.station, on ? a.name : f.name) : null, on ? null : load(d.load)),
+      el('span', 'with', el('span', 'line', badge(f.line, f.mode, d.look)), el('span', more.length ? 'main' : 'main alone', ride.main), el('time', off ? 'struck' : '', clock(p.sched)),
+        more.length ? el('span', 'sub', ...more) : null,
         el('span', 'how', day !== t('today') ? day + ' ' : null, doing(p)), ride.bar));
   },
   repeats(j) {
