@@ -356,7 +356,7 @@ func followNote(t *followTrip, v *followed, ev event, now, walk int64) func(stri
 		switch ev {
 		case evReminder:
 			if walk >= 60 {
-				n.Body = fmt.Sprintf(tr("Walk in %d min (%d min on foot). Leaves at %s. %s", "Marcher dans %d min (%d min à pied). Départ à %s. %s"), max(0, (v.est-walk-now)/60), walk/60, when, place)
+				n.Body = fmt.Sprintf(tr("Leave in %d min (%d min on foot). Leaves at %s. %s", "Partir dans %d min (%d min à pied). Départ à %s. %s"), max(0, (v.est-walk-now)/60), walk/60, when, place)
 				break
 			}
 			n.Body = fmt.Sprintf(tr("Leaves in %d min, at %s. %s", "Départ dans %d min, à %s. %s"), mins, when, place)
