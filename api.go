@@ -178,6 +178,9 @@ func (a *App) routes() http.Handler {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
+	m.HandleFunc("POST /api/places", a.withFeed(a.addPlace))
+	m.HandleFunc("PUT /api/places/{id}", a.auth.require(a.renamePlace))
+	m.HandleFunc("DELETE /api/places/{id}", a.auth.require(a.deletePlace))
 	m.HandleFunc("GET /api/follows", a.withFeed(a.getFollows))
 	m.HandleFunc("POST /api/follows/trips", a.withFeed(a.addFollowTrip))
 	m.HandleFunc("PUT /api/follows/trips/{id}", a.auth.require(a.editFollowTrip))
@@ -440,7 +443,12 @@ func (a *App) getFavorites(w http.ResponseWriter, r *http.Request) {
 			favs[i].Departures = []Departure{}
 		}
 	}
-	writeJSON(w, map[string]any{"now": now, "favorites": favs, "feed": a.info()})
+	places, err := a.savedPlaces(r.Context(), userOf(r).ID)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	writeJSON(w, map[string]any{"now": now, "favorites": favs, "places": places, "feed": a.info()})
 }
 
 func (a *App) addFavorite(w http.ResponseWriter, r *http.Request, f *Feed) {

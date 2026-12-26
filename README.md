@@ -87,7 +87,8 @@ Safari, which does not share its session with the installed app, so the public p
 One tab for each question, and nothing in two places:
 
 - **Departures**: when does it leave? Search, trips under way, stops nearby, favorites.
-- **Directions**: how do I get there?
+- **Directions**: how do I get there? Saved places (home, work: any address, `places.go`) are one tap away, and
+  the trip starts where the user is. They are not favorites, which are stops whose departures are shown.
 - **My trips**: how is my trip going? A single ride and a journey with changes look and work the same
   (`journey` in `web/app.js`); line alerts are below.
 

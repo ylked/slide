@@ -307,6 +307,8 @@ const PATHS = {
   route: '<circle cx="6" cy="18.500" r="2.300"/><circle cx="18" cy="5.500" r="2.300"/><path d="M8.300 18.500h6.200a3.250 3.250 0 0 0 0-6.500h-5a3.250 3.250 0 0 1 0-6.500h6.200"/>',
   warn: '<path d="M12 4 2.800 19.500h18.400zM12 10v4.500m0 2.300v.200"/>',
   stay: '<path d="M5 12h13m0 0-5-5m5 5-5 5"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  pencil: '<path d="m4.500 19.500 1-4.200L16.300 4.500l3.200 3.200L8.700 18.500z"/>',
   change: '<path d="M4 8h15m0 0-3.500-3.500M19 8l-3.500 3.500M20 16H5m0 0 3.500-3.500M5 16l3.500 3.500"/>',
 };
 
@@ -341,6 +343,7 @@ const home = {
       const r = await api('/favorites?departures=1');
       this.favs = r.favorites;
       store.set('favs', this.favs);
+      plan.keep(r.places ?? []);
     } catch (e) { if (e.status) console.warn(e); }
     this.loaded = true;
     this.draw();
@@ -688,8 +691,11 @@ const plan = {
     Object.assign(this, { from: from ?? ME, to, at: +params.get('at') || null, by: params.get('by') === 'arr' ? 'arr' : 'dep' });
     this.search();
   },
+  places: store.get('places') ?? [], sorting: false, // saved ones; sorting: a tap changes one
+
   title: p => !p ? '' : p.me ? t('myPlace') : p.name,
   async param(p) {
+    if (p.at) return p.at; // a saved one
     if (!p.me) return p.id ? 's:' + p.id : `g:${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
     if (!home.pos || Date.now() - home.posAt > 120000) {
       await new Promise((ok, no) => navigator.geolocation.getCurrentPosition(x => { home.pos = x.coords; home.posAt = Date.now(); store.set('located', true); ok(); }, no, { enableHighAccuracy: true, timeout: 12000, maximumAge: 60000 }));
@@ -756,6 +762,7 @@ const plan = {
     const text = { idle: 'planEmpty', none: 'noPlans', busy: 'planBusy', off: 'planOff', failed: 'planFailed', denied: 'locationDenied', lost: 'locationFailed' }[this.state];
     status($('p-status'), text ? t(text) : '');
     for (const x of ['earlier', 'later']) $('p-' + x).hidden = this.state !== 'ok' || !this.more;
+    this.drawPlaces();
     const recent = this.state === 'idle' ? store.get('plans') ?? [] : [];
     $('p-recent').hidden = $('p-recent-title').hidden = !recent.length;
     $('p-recent').replaceChildren(...recent.map((x, i) => {
@@ -864,10 +871,67 @@ const plan = {
   setTime(at, by = this.by) { Object.assign(this, { at, by }); this.search(); },
   swap() { [this.from, this.to] = [this.to, this.from]; this.search(); },
 
+  // --- saved places
+  keep(list) { this.places = list; store.set('places', list); if (!list.length) this.sorting = false; },
+  drawPlaces() {
+    const chip = (act, ...kids) => { const b = el('button', 'chip', ...kids); b.dataset.act = act; return b; };
+    const add = () => {
+      const b = chip('add', icon(PATHS.plus), this.places.length ? null : el('span', '', t('addPlace')));
+      b.setAttribute('aria-label', t('addPlace'));
+      return el('li', 'act', b);
+    };
+    patch($('places'), [...this.places.map(p => ['p' + p.place, () => {
+      const b = chip('go', el('span', '', p.name), this.sorting ? icon(PATHS.pencil) : null);
+      b.dataset.place = p.place;
+      if (!this.sorting) b.setAttribute('aria-pressed', this.to?.place === p.place);
+      return el('li', '', b);
+    }]), ...(this.sorting ? [] : [['add', add]]), ...(this.places.length ? [['edit', () => el('li', 'act', chip('edit', t(this.sorting ? 'done' : 'edit')))]] : [])]);
+  },
+  tapPlace({ act, place }) {
+    const p = this.places.find(x => x.place === +place);
+    if (act === 'add') return this.pick('save');
+    if (act === 'edit') this.sorting = !this.sorting;
+    else if (this.sorting) return this.openPlace(p);
+    else { Object.assign(this, { from: ME, to: p, at: null, by: 'dep' }); return this.search(); }
+    this.draw();
+  },
+  /** Names a new place, or changes one that is saved. */
+  openPlace(p) {
+    this.draft = p;
+    $('place-title').textContent = t(p.place ? 'editPlace' : 'addPlace');
+    status($('place-address'), p.address);
+    const name = $('place-name');
+    name.value = p.place ? p.name : '';
+    name.placeholder = p.address ? p.address.split(',')[0] : t('placeName'); // its name, unless another is given
+    name.required = !p.address;
+    $('place-ideas').hidden = !!p.place;
+    $('place-off').textContent = t(p.place ? 'remove' : 'cancel');
+    $('place-off').classList.toggle('danger', !!p.place);
+    $('place').showModal();
+  },
+  async savePlace(p, name) {
+    try {
+      if (p.place) await api('/places/' + p.place, { method: 'PUT', body: { name } });
+      const saved = p.place ? { ...p, name } : await api('/places', { method: 'POST', body: { name, address: p.address, at: p.at } });
+      this.keep(p.place ? this.places.map(x => x.place === p.place ? saved : x) : [...this.places, saved]);
+      for (const k of ['from', 'to']) if (p.place && this[k]?.place === p.place) this[k] = saved;
+      toast(t('saved'));
+    } catch (e) { console.warn(e); toast(t(e.status === 409 ? 'placeMax' : 'notSaved')); }
+    this.draw();
+  },
+  async removePlace(p) {
+    try {
+      await api('/places/' + p.place, { method: 'DELETE' });
+      this.keep(this.places.filter(x => x.place !== p.place));
+      toast(t('placeRemoved', { x: p.name }), [t('undo'), () => this.savePlace({ address: p.address, at: p.at }, p.name)]);
+    } catch (e) { console.warn(e); toast(t('notSaved')); }
+    this.draw();
+  },
+
   // --- choosing a place
   pick(end) {
     this.end = end;
-    $('picker-title').textContent = t(end === 'to' ? 'whereTo' : 'whereFrom');
+    $('picker-title').textContent = t({ to: 'whereTo', from: 'whereFrom', save: 'addPlace' }[end]);
     $('p-q').value = '';
     this.find('');
     $('picker').showModal();
@@ -875,7 +939,8 @@ const plan = {
   options(list) {
     this.found = list;
     $('p-results').replaceChildren(...list.map((p, i) => {
-      const b = el('button', 'stop', p.modes ? el('span', 'pictos', ...p.modes.slice(0, 1).map(picto)) : el('span', 'spot', icon(p.me ? ARROW : SPOT)), el('span', 'dest', this.title(p)));
+      const b = el('button', 'stop', p.modes ? el('span', 'pictos', ...p.modes.slice(0, 1).map(picto)) : el('span', 'spot', icon(p.me ? ARROW : SPOT)),
+        el('span', 'to', el('span', 'dest', this.title(p)), p.address && p.address !== p.name ? el('span', 'fav-line', p.address) : null));
       b.dataset.place = i;
       return el('li', '', b);
     }));
@@ -888,28 +953,39 @@ const plan = {
     const { signal } = this.finding = new AbortController();
     // A favorite has an id of its own, next to that of its stop.
     const short = s => ({ id: s.station ?? s.id, name: s.name, modes: s.modes ?? [] });
+    const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+    const mine = q => this.end === 'save' ? [] : this.places.filter(p => plain(p.name + ' ' + p.address).includes(plain(q)));
     if (!q) {
-      const used = (store.get('plans') ?? []).flatMap(x => [x.to, x.from]).filter(p => p && !p.me);
-      const all = [ME, ...used, ...home.favs.map(short), ...(store.get('recent') ?? []).map(short)];
+      const used = (store.get('plans') ?? []).flatMap(x => [x.to, x.from]).filter(p => p && !p.me && !p.place);
+      const all = [ME, ...mine(''), ...used, ...home.favs.map(short), ...(store.get('recent') ?? []).map(short)];
       return this.options(all.filter((p, i) => all.findIndex(o => this.title(o) === this.title(p)) === i).slice(0, 12));
     }
     try {
       const at = home.pos ? `&lat=${home.pos.latitude.toFixed(3)}&lon=${home.pos.longitude.toFixed(3)}` : '';
       const stops = (await api('/stations?q=' + encodeURIComponent(q) + at, { signal })).slice(0, 8).map(short);
       if (signal.aborted) return;
-      this.options(stops);
-      if (q.length < 4) return stops.length || status($('p-hint'), t('noResults', { q }));
+      const own = mine(q);
+      this.options([...own, ...stops]);
+      if (q.length < 4) return this.found.length || status($('p-hint'), t('noResults', { q }));
       // Addresses cost a call elsewhere, so they wait for a pause in typing.
       await new Promise(ok => { this.waiting = setTimeout(ok, 450); });
       if (signal.aborted) return;
       const places = await api('/places?q=' + encodeURIComponent(q), { signal }).catch(e => { if (signal.aborted) throw e; return []; });
       if (signal.aborted) return;
       const spots = places.filter(p => !stops.some(s => s.name === p.name)).slice(0, /\d/.test(q) ? 8 : 4);
-      this.options(/\d/.test(q) ? [...spots, ...stops] : [...stops.slice(0, spots.length ? 5 : 8), ...spots]); // a number means an address
+      this.options([...own, .../\d/.test(q) ? [...spots, ...stops] : [...stops.slice(0, spots.length ? 5 : 8), ...spots]]); // a number means an address
       if (!this.found.length) status($('p-hint'), t('noResults', { q }));
     } catch (e) { if (!signal.aborted) status($('p-hint'), t('failed')); }
   },
-  choose(p) {
+  async choose(p) {
+    if (this.end === 'save') {
+      try {
+        const at = await this.param(p);
+        $('picker').close();
+        this.openPlace({ at, address: p.me ? '' : p.name });
+      } catch (e) { status($('p-hint'), t(e.code === 1 ? 'locationDenied' : 'locationFailed')); }
+      return;
+    }
     const other = this.end === 'to' ? 'from' : 'to';
     if (this[other] && this.title(this[other]) === this.title(p)) this[other] = this[this.end] ?? (p.me ? null : ME);
     this[this.end] = p;
@@ -1914,6 +1990,14 @@ $('p-q').addEventListener('input', e => plan.find(e.target.value));
 $('p-q').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.isComposing && plan.found?.length) { e.preventDefault(); plan.choose(plan.found[0]); } });
 $('p-results').addEventListener('click', e => { const b = e.target.closest('[data-place]'); if (b) plan.choose(plan.found[+b.dataset.place]); });
 $('picker').querySelector('[data-close]').addEventListener('click', () => $('picker').close());
+$('places').addEventListener('click', e => { const b = e.target.closest('button'); if (b) plan.tapPlace(b.dataset); });
+$('place-ideas').addEventListener('click', e => { const b = e.target.closest('button'); if (b) $('place-name').value = b.textContent; });
+$('place-off').addEventListener('click', () => { $('place').close(); if (plan.draft.place) plan.removePlace(plan.draft); });
+$('place-form').addEventListener('submit', e => {
+  e.preventDefault();
+  $('place').close();
+  plan.savePlace(plan.draft, $('place-name').value.trim() || $('place-name').placeholder);
+});
 $('p-recent').addEventListener('click', e => {
   const b = e.target.closest('[data-recent]');
   if (b) { Object.assign(plan, store.get('plans')[+b.dataset.recent], { at: null, by: 'dep' }); plan.search(); }
@@ -2014,7 +2098,7 @@ $('logout').addEventListener('click', async () => {
   await push.disable().catch(() => {});
   const res = await fetch('/auth/logout', { method: 'POST' }).catch(() => null);
   if (!res?.ok) return;
-  for (const k of ['favs', 'recent', 'plans']) localStorage.removeItem(k);
+  for (const k of ['favs', 'recent', 'plans', 'places']) localStorage.removeItem(k);
   location.replace('/');
 });
 
